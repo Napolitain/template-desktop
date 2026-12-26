@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Give the template your app's name everywhere it appears, in one step.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+usage() {
+    cat >&2 <<'USAGE'
+Usage: tools/rename NAME IDENTIFIER REPOSITORY
+  NAME        what people see, letters and digits only: Notes
+  IDENTIFIER  reverse domain name you control, in lowercase: com.example.notes
+  REPOSITORY  GitHub repository that publishes releases: example/notes
+Run it once, before the first release: installed apps find updates by these names.
+USAGE
+    exit 2
+}
+[[ $# == 3 ]] || usage
+name=$1 identifier=$2 repository=$3
+[[ $name =~ ^[A-Z][A-Za-z0-9]*$ ]] || usage
+[[ $identifier =~ ^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*){2,}$ ]] || usage
+[[ $repository =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || usage
+grep -q '^project(TemplateKDE ' linux/CMakeLists.txt || { echo 'This project already has a name.' >&2; exit 1; }
+slug=$(tr '[:upper:]' '[:lower:]' <<<"$name")
+
+# Documents are yours to rewrite. This script only replaces names used by code.
+files=(.cargo .github bridge flake.nix linux macos nix release src tests windows)
+while IFS= read -r -d '' file; do
+    LC_ALL=C grep -Iq . "$file" || continue
+    sed -e "s|Napolitain/template-desktop|$repository|g" -e "s|io\.github\.napolitain\.template|$identifier|g" \
+        -e "s|template-kde|$slug-kde|g" -e "s|Template|$name|g" "$file" > "$file.renamed"
+    if cmp -s "$file" "$file.renamed"; then
+        rm "$file.renamed"
+    else
+        cat "$file.renamed" > "$file" # Keeps the executable bit.
+        rm "$file.renamed"
+    fi
+done < <(find "${files[@]}" -type f -print0)
+
+echo "Renamed to $name ($identifier), with releases from $repository."
+echo 'Now rewrite README.md and docs/, replace the icons, then run release/new-key when you are ready to publish.'

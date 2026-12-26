@@ -1,0 +1,43 @@
+#!/bin/bash
+# Checks that Template Dev replaces a running release and gives it back.
+# Build both first: APP_RELEASE_VERSION=YYYY.MM.DD macos/build && macos/build
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+release_app="$PWD/target/Template.app"
+release="$release_app/Contents/MacOS/Template"
+dev="$PWD/target/Template Dev.app/Contents/MacOS/Template"
+running() { ps -axo pid=,comm= | awk -v path="$1" '{ pid = $1; sub(/^ *[0-9]+ /, ""); if ($0 == path) print pid }'; }
+fail() { echo "handoff: $*" >&2; exit 1; }
+[[ -z "$(running "$release")$(running "$dev")" ]] || fail 'quit the running copies first'
+cleanup() {
+    local pid
+    for path in "$dev" "$release"; do
+        for pid in $(running "$path"); do kill "$pid" 2>/dev/null || :; done
+        sleep 0.3
+    done
+}
+trap cleanup EXIT
+# until_running PATH COUNT
+until_running() {
+    for ((i = 0; i < 100; i++)); do
+        [[ $(running "$1" | wc -l) -eq $2 ]] && return
+        sleep 0.1
+    done
+    fail "expected $2 of $1, found $(running "$1" | wc -l)"
+}
+open_release() { /usr/bin/open -g "$release_app"; until_running "$release" 1; }
+
+open_release
+"$dev" &
+until_running "$release" 0
+until_running "$dev" 1
+if "$dev" 2>/dev/null; then fail 'a second development session started'; fi
+kill -KILL "$(running "$dev")"
+until_running "$release" 1
+
+"$dev" &
+until_running "$release" 0
+/usr/bin/open -g "$release_app"
+until_running "$dev" 0
+until_running "$release" 1
+echo 'PASS: Dev replaces the release, a crash restores it, and opening the release ends Dev.'

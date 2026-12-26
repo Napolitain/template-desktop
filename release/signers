@@ -1,0 +1,3 @@
+# Public keys allowed to sign releases. While this file lists none, no build
+# accepts an update and the release workflow publishes nothing.
+# Run release/new-key to add yours.

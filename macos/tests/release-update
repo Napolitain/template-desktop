@@ -1,0 +1,79 @@
+#!/bin/bash
+# Exercises the production update entry point with a disposable install and signer.
+# Usage: release-update [APP [SMOKE_APP]]. The second bundle also drives the menu.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/bin" "$tmp/assets" "$tmp/new"
+app="$tmp/Template.app"
+exe="$app/Contents/MacOS/Template"
+/usr/bin/ssh-keygen -q -t ed25519 -N '' -f "$tmp/key"
+# Give a copy of a bundle the release identity and the disposable signer.
+install_copy() {
+    /usr/bin/ditto "$1" "$2"
+    /usr/bin/plutil -replace CFBundleIdentifier -string io.github.napolitain.template "$2/Contents/Info.plist"
+    printf 'release %s\n' "$(cat "$tmp/key.pub")" > "$2/Contents/Resources/release-signers"
+}
+install_copy "${1:-target/Template.app}" "$app"
+stamp() {
+    for key in CFBundleShortVersionString CFBundleVersion; do
+        /usr/bin/plutil -replace "$key" -string "$2" "$1/Contents/Info.plist"
+    done
+    /usr/bin/codesign -f -s - "$1"
+}
+stamp "$app" 2025.01.01
+/usr/bin/ditto "$app" "$tmp/new/Template.app"
+stamp "$tmp/new/Template.app" 2025.01.08
+export APP_TEST_ASSETS="$tmp/assets" APP_TEST_TAG=v2025.01.08
+cat > "$tmp/bin/curl" <<'CURL'
+#!/bin/bash
+set -eu
+url="${!#}"
+case "$url" in
+    https://github.com/Napolitain/template-desktop/releases/latest)
+        printf 'https://github.com/Napolitain/template-desktop/releases/tag/%s' "$APP_TEST_TAG";;
+    "https://github.com/Napolitain/template-desktop/releases/download/$APP_TEST_TAG/"*)
+        if [[ -n "${APP_TEST_FAIL_ONCE:-}" && -e "$APP_TEST_FAIL_ONCE" ]]; then rm "$APP_TEST_FAIL_ONCE"; exit 22; fi
+        cp "$APP_TEST_ASSETS/${url##*/}" .;;
+    *) exit 1;;
+esac
+CURL
+chmod +x "$tmp/bin/curl"
+export PATH="$tmp/bin:$PATH"
+asset="$tmp/assets/Template-macOS.zip"
+/usr/bin/ditto -c -k --keepParent "$tmp/new/Template.app" "$asset"
+/usr/bin/ssh-keygen -Y sign -f "$tmp/key" -n io.github.napolitain.template-macos-2025.01.08 "$asset"
+cp "$asset" "$tmp/original"
+printf 'tampered' >> "$asset"
+if "$exe" --check-for-updates; then echo "Accepted corrupt archive" >&2; exit 1; fi
+[[ "$(/usr/bin/plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" == 2025.01.01 ]] || exit 1
+mv "$tmp/original" "$asset"
+# A genuine signature for a different version must still be rejected.
+if APP_TEST_TAG=v2025.01.09 "$exe" --check-for-updates; then echo "Accepted mismatched version" >&2; exit 1; fi
+"$exe" --check-for-updates
+[[ "$(/usr/bin/plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" == 2025.01.08 ]] || exit 1
+/usr/bin/codesign --verify --strict "$app"
+rm "$asset"
+"$exe" --check-for-updates
+APP_TEST_TAG=v2025.01.01 "$exe" --check-for-updates
+echo "Update, signature rejection, version mismatch, equal version and downgrade checks passed."
+
+[[ -n "${2:-}" ]] || exit 0
+app="$tmp/menu/Template.app"
+rm -rf "$tmp/new" "$asset.sig"
+mkdir "$tmp/menu" "$tmp/new"
+install_copy "$2" "$app"
+stamp "$app" 2025.01.01
+/usr/bin/ditto "$app" "$tmp/new/Template.app"
+stamp "$tmp/new/Template.app" 2025.01.08
+/usr/bin/ditto -c -k --keepParent "$tmp/new/Template.app" "$asset"
+/usr/bin/ssh-keygen -Y sign -f "$tmp/key" -n io.github.napolitain.template-macos-2025.01.08 "$asset"
+touch "$tmp/offline"
+APP_TEST_FAIL_ONCE="$tmp/offline" APP_TEST_UPDATER=1 "$app/Contents/MacOS/Template"
+[[ "$(/usr/bin/plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" == 2025.01.08 ]] || exit 1
+# The new version was opened. Its own smoke test ends by itself.
+for _ in {1..100}; do
+    pgrep -qf "$app/Contents/MacOS/Template" || break
+    sleep 0.1
+done

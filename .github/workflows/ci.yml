@@ -1,0 +1,92 @@
+name: CI
+
+on:
+    push:
+        branches: [main]
+    pull_request:
+
+permissions:
+    contents: read
+
+env:
+    CARGO_TERM_COLOR: always
+
+jobs:
+    hooks:
+        runs-on: ubuntu-26.04
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            # rustup installs the toolchain pinned in rust-toolchain.toml on first use.
+            - run: rustup show active-toolchain
+
+            - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+
+            - uses: taiki-e/install-action@83ac0ad63c0167e6f06796fab0fce28db1bf3db0 # v2.87.22
+              with:
+                  tool: cargo-llvm-cov
+
+            - name: Select clang-format 21
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y clang-format-21
+                  mkdir -p "$RUNNER_TEMP/format-bin"
+                  ln -s /usr/bin/clang-format-21 "$RUNNER_TEMP/format-bin/clang-format"
+                  echo "$RUNNER_TEMP/format-bin" >> "$GITHUB_PATH"
+
+            - name: Hooks (pre-commit)
+              uses: j178/prek-action@4e14d07f9231acabce116ccfca13b13dd9755ece # v3.0.0
+
+            # Includes cargo llvm-cov (tests + coverage gate).
+            - name: Hooks (pre-push)
+              run: prek run --show-diff-on-failure --all-files --hook-stage pre-push
+
+    linux:
+        uses: ./.github/workflows/linux.yml
+        with:
+            tag: v2000.01.01
+
+    macos:
+        runs-on: macos-latest
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - run: rustup target add x86_64-apple-darwin
+            - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+            - run: cargo test --locked -p app-core
+            - name: Build, test and measure the native app
+              run: macos/tests/coverage
+            - name: Build a renamed copy
+              run: tools/test-rename macos/build
+
+    windows:
+        runs-on: windows-latest
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - run: rustup show active-toolchain
+            - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+            - uses: taiki-e/install-action@83ac0ad63c0167e6f06796fab0fce28db1bf3db0 # v2.87.22
+              with:
+                  tool: cargo-llvm-cov
+            # Other systems lint and measure only the portable modules of this adapter.
+            - name: Lint, test, measure and build the native app
+              shell: pwsh
+              run: |
+                  $PSNativeCommandUseErrorActionPreference = $true
+                  cargo clippy --locked -p app-windows --all-targets --all-features -- -D warnings
+                  cargo llvm-cov --locked -p app-core -p app-windows --all-targets --ignore-filename-regex 'src[/\\](main\.rs|bin[/\\])' --fail-under-lines 80
+                  windows/build.ps1
+
+    nix:
+        runs-on: ubuntu-26.04
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+            - run: nix flake check --no-update-lock-file --print-build-logs

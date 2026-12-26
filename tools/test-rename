@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Rename a disposable copy and check that no template name survives in code.
+# Pass a command to run inside the renamed copy, such as macos/build.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+git ls-files -z --cached --others --exclude-standard | xargs -0 tar -cf - | tar -xf - -C "$tmp"
+cd "$tmp"
+for bad in 'My App' notes 9lives; do
+    if tools/rename "$bad" com.example.notes example/notes 2>/dev/null; then echo "Accepted the name $bad" >&2; exit 1; fi
+done
+if tools/rename Notes notes example/notes 2>/dev/null; then echo 'Accepted a bare identifier' >&2; exit 1; fi
+tools/rename Notes com.example.notes example/notes > /dev/null
+if grep -rnE 'Template|napolitain|template-(kde|desktop)' --exclude='*.md' --exclude-dir=docs --exclude-dir=tools .; then
+    echo 'The names above survived.' >&2
+    exit 1
+fi
+[[ -x release/plan && -x linux/build && -x macos/build ]]
+if tools/rename Other com.example.other example/other 2>/dev/null; then echo 'Renamed twice' >&2; exit 1; fi
+echo 'Rename checks passed.'
+if (( $# )); then "$@"; fi

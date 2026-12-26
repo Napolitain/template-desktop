@@ -1,0 +1,6 @@
+<RCC>
+    <qresource prefix="/app">
+        <file alias="release-signers">../../release/signers</file>
+        <file>update-appimage</file>
+    </qresource>
+</RCC>

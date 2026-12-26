@@ -1,0 +1,25 @@
+#!/bin/bash
+# Run every macOS test on instrumented builds; fail below 80% native line coverage.
+# This leaves instrumented bundles in target/. Run macos/build again to replace them.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+raw="$PWD/target/macos-coverage"
+rm -rf "$raw"
+mkdir -p "$raw"
+export APP_NATIVE_FLAGS='-fprofile-instr-generate -fcoverage-mapping'
+export LLVM_PROFILE_FILE="$raw/%p-%m.profraw"
+APP_RELEASE_VERSION=2000.01.01 macos/build
+macos/build
+macos/build --smoke-test
+macos/tests/release-update 'target/Template Dev.app' target/TemplateSmoke.app
+macos/tests/handoff
+xcrun llvm-profdata merge -sparse "$raw"/*.profraw -o "$raw/coverage.profdata"
+arch=$(uname -m)
+args=(target/TemplateSmoke.app/Contents/MacOS/Template
+    -object 'target/Template Dev.app/Contents/MacOS/Template' -object target/Template.app/Contents/MacOS/Template
+    -arch "$arch" -arch "$arch" -arch "$arch" -instr-profile="$raw/coverage.profdata"
+    macos/AppDelegate.mm macos/ReleaseUpdater.mm macos/main.mm macos/development/Session.mm)
+xcrun llvm-cov report "${args[@]}"
+xcrun llvm-cov export -summary-only "${args[@]}" > "$raw/coverage.json"
+percent=$(/usr/bin/plutil -extract data.0.totals.lines.percent raw "$raw/coverage.json")
+awk -v percent="$percent" 'BEGIN { exit !(percent >= 80) }' || { echo "Native macOS line coverage is $percent%, below 80%." >&2; exit 1; }

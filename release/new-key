@@ -1,0 +1,29 @@
+#!/bin/bash
+# Create the key that signs releases and trust its public half in this project.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ $# != 1 || $1 != /* ]]; then
+    echo 'Usage: release/new-key /absolute/path/outside/this/repository' >&2
+    exit 2
+fi
+key=$1
+parent=$(cd "$(dirname "$key")" && pwd -P)
+case "$parent/" in
+    "$(pwd -P)/"*) echo 'Keep the private key outside this repository.' >&2; exit 1 ;;
+esac
+if [[ -e $key || -e $key.pub ]]; then
+    echo "$key already exists." >&2
+    exit 1
+fi
+if release/signers-ready; then
+    echo 'release/signers already lists a key. Installed apps trust that one, so replacing it cuts them off from updates.' >&2
+    exit 1
+fi
+ssh-keygen -q -t ed25519 -N '' -C release -f "$key"
+printf 'release %s\n' "$(cut -d ' ' -f 1,2 "$key.pub")" >> release/signers
+cat <<DONE
+Added the public key to release/signers. Now:
+1. Back up $key somewhere safe. Without it, installed apps can never accept another update.
+2. Give it to the release workflow: gh secret set APP_RELEASE_SIGNING_KEY < "$key"
+3. Commit release/signers.
+DONE

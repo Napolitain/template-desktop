@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=@app_name@
+Comment=Desktop app template
+Exec=@app_program@
+Icon=@app_id@
+Categories=Utility;
+OnlyShowIn=KDE;
+Terminal=false

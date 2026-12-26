@@ -1,0 +1,93 @@
+cmake_minimum_required(VERSION 3.20)
+project(TemplateKDE LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+add_compile_options(-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Werror)
+
+find_package(Qt6 6.7 REQUIRED COMPONENTS Widgets DBus)
+find_package(KF6StatusNotifierItem 6.14 REQUIRED)
+
+# Both native C++ adapters consume the same generated interface. Let Cargo
+# handle incremental rebuilds of the core, bridge and locked dependencies.
+set(cargo_target "${CMAKE_BINARY_DIR}/cargo")
+set(bridge "${cargo_target}/release/libapp_bridge.a")
+add_custom_target(core
+    COMMAND cargo build --locked --release -p app-bridge --target-dir "${cargo_target}"
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/.."
+    BYPRODUCTS "${bridge}"
+    VERBATIM)
+
+add_library(app-plasma STATIC kde/App.cpp kde/AppImageUpdate.cpp kde/Instance.cpp kde/MainWindow.cpp kde/Session.cpp)
+set_target_properties(app-plasma PROPERTIES AUTOMOC ON)
+add_dependencies(app-plasma core)
+target_include_directories(app-plasma PUBLIC kde "${cargo_target}/cxxbridge")
+target_link_libraries(app-plasma PUBLIC Qt6::Widgets Qt6::DBus KF6::StatusNotifierItem
+    PRIVATE "${bridge}" ${CMAKE_DL_LIBS})
+
+function(app_executable target version)
+    add_executable(${target} kde/main.cpp kde/resources.qrc)
+    set_target_properties(${target} PROPERTIES AUTORCC ON INSTALL_RPATH_USE_LINK_PATH ON)
+    target_link_libraries(${target} PRIVATE app-plasma)
+    if(NOT "${version}" STREQUAL "")
+        target_compile_definitions(${target} PRIVATE APP_RELEASE_VERSION="${version}")
+    endif()
+endfunction()
+
+set(APP_RELEASE_VERSION "" CACHE STRING "Release date (YYYY.MM.DD); an empty value builds Template Dev")
+option(APP_APPIMAGE "Enable signed self-updates for the packaged x86-64 AppImage" OFF)
+if(APP_APPIMAGE AND (APP_RELEASE_VERSION STREQUAL "" OR NOT CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64"))
+    message(FATAL_ERROR "APP_APPIMAGE requires an x86-64 dated release")
+endif()
+if(APP_RELEASE_VERSION STREQUAL "")
+    set(app_program template-kde-dev)
+    set(app_name "Template Dev")
+    set(app_id io.github.napolitain.template.dev)
+else()
+    if(NOT APP_RELEASE_VERSION MATCHES "^[0-9][0-9][0-9][0-9]\\.[0-9][0-9]\\.[0-9][0-9]$")
+        message(FATAL_ERROR "APP_RELEASE_VERSION must be YYYY.MM.DD")
+    endif()
+    set(app_program template-kde)
+    set(app_name Template)
+    set(app_id io.github.napolitain.template)
+endif()
+app_executable(${app_program} "${APP_RELEASE_VERSION}")
+if(APP_APPIMAGE)
+    target_compile_definitions(${app_program} PRIVATE APP_APPIMAGE)
+    target_sources(${app_program} PRIVATE kde/appimage.qrc)
+endif()
+configure_file(kde/app.desktop.in "${app_id}.desktop" @ONLY)
+include(GNUInstallDirs)
+install(TARGETS ${app_program} RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+install(FILES "${CMAKE_BINARY_DIR}/${app_id}.desktop" DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
+install(FILES kde/app.svg DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps"
+    RENAME "${app_id}.svg")
+
+include(CTest)
+if(BUILD_TESTING)
+    if(APP_RELEASE_VERSION STREQUAL "")
+        app_executable(template-kde "2000.01.01")
+        set(counterpart template-kde)
+    else()
+        app_executable(template-kde-dev "")
+        set(counterpart template-kde-dev)
+    endif()
+    set_target_properties(${counterpart} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/test-programs")
+    if(CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
+        add_executable(appimage-update-test tests/appimage-update.cpp)
+        target_link_libraries(appimage-update-test PRIVATE app-plasma)
+        add_test(NAME appimage-update COMMAND bash "${PROJECT_SOURCE_DIR}/tests/appimage-update"
+            "$<TARGET_FILE:appimage-update-test>" "$<TARGET_FILE:Qt6::rcc>")
+    endif()
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+    add_executable(plasma-test tests/plasma.cpp kde/resources.qrc)
+    set_target_properties(plasma-test PROPERTIES AUTOMOC ON AUTORCC ON)
+    target_link_libraries(plasma-test PRIVATE app-plasma Qt6::Test)
+    target_compile_definitions(plasma-test PRIVATE APP_TEST_PROGRAM="$<TARGET_FILE:${app_program}>")
+    add_test(NAME plasma-behavior COMMAND plasma-test)
+    add_test(NAME plasma-handoff COMMAND "${PROJECT_SOURCE_DIR}/tests/lifecycle"
+        "$<TARGET_FILE:template-kde-dev>" "$<TARGET_FILE:template-kde>")
+    set_tests_properties(plasma-behavior plasma-handoff PROPERTIES
+        LABELS plasma RESOURCE_LOCK plasma-session TIMEOUT 90)
+endif()

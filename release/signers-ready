@@ -1,0 +1,3 @@
+#!/bin/bash
+# Succeed when release/signers lists at least one public key.
+grep -Eq '^release (ssh-ed25519|sk-ssh-ed25519@openssh\.com) ' "$(dirname "$0")/signers"

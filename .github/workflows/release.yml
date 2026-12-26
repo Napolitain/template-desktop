@@ -1,0 +1,138 @@
+# Publishes nothing until release/new-key has set up a signing key.
+name: Weekly release
+on:
+    schedule:
+        - cron: "17 8 * * 1"
+    workflow_dispatch:
+
+concurrency:
+    group: weekly-release
+    cancel-in-progress: false
+
+permissions:
+    contents: read
+
+jobs:
+    plan:
+        if: github.ref == 'refs/heads/main'
+        runs-on: ubuntu-latest
+        outputs:
+            tag: ${{ steps.plan.outputs.tag }}
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  fetch-depth: 0
+                  persist-credentials: false
+            - id: plan
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  HAS_KEY: ${{ secrets.APP_RELEASE_SIGNING_KEY != '' }}
+              run: |
+                  if ! release/signers-ready; then
+                      echo 'Release: skip (release/signers lists no key; see release/new-key)' | tee -a "$GITHUB_STEP_SUMMARY"
+                      exit 0
+                  fi
+                  if [[ $HAS_KEY != true ]]; then
+                      echo 'release/signers lists a key, but the APP_RELEASE_SIGNING_KEY secret is missing.' >&2
+                      exit 1
+                  fi
+                  latest=$(gh release list --limit 1 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[0].tagName // ""')
+                  tag=$(release/plan "$GITHUB_SHA" "$latest")
+                  echo "tag=$tag" >> "$GITHUB_OUTPUT"
+                  echo "Release: ${tag:-skip (no new commit or already released today)}" >> "$GITHUB_STEP_SUMMARY"
+
+    linux:
+        needs: plan
+        if: needs.plan.outputs.tag != ''
+        uses: ./.github/workflows/linux.yml
+        with:
+            tag: ${{ needs.plan.outputs.tag }}
+            upload: true
+
+    windows:
+        needs: plan
+        if: needs.plan.outputs.tag != ''
+        runs-on: windows-latest
+        env:
+            TAG: ${{ needs.plan.outputs.tag }}
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - name: Test, build and archive the x64 executable
+              shell: pwsh
+              run: |
+                  $PSNativeCommandUseErrorActionPreference = $true
+                  cargo test --locked -p app-core -p app-windows
+                  $env:APP_RELEASE_VERSION = $env:TAG.Substring(1)
+                  windows/build.ps1
+                  # Archive with the same bsdtar that the updater extracts with.
+                  $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+                  & $tar -a -cf Template-Windows-x64.zip -C target/windows/x64 Template.exe
+                  if ((& $tar -tf Template-Windows-x64.zip) -ne 'Template.exe') { throw 'Unexpected archive contents' }
+            - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+              with:
+                  name: windows-release
+                  path: Template-Windows-x64.zip
+                  if-no-files-found: error
+
+    publish:
+        needs: [plan, windows, linux]
+        if: needs.plan.outputs.tag != ''
+        runs-on: macos-latest
+        permissions:
+            contents: write
+        env:
+            TAG: ${{ needs.plan.outputs.tag }}
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+            - run: cargo test --locked -p app-core
+            - name: Build universal app and archive
+              run: |
+                  APP_RELEASE_VERSION="${TAG#v}" macos/build
+                  macos/tests/release-update
+                  codesign --verify --strict target/Template.app
+                  archs=$(lipo -archs target/Template.app/Contents/MacOS/Template)
+                  for arch in x86_64 arm64; do grep -qw "$arch" <<< "$archs"; done
+                  ditto -c -k --keepParent target/Template.app Template-macOS.zip
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  name: windows-release
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  name: linux-release
+            - name: Sign and verify the release assets
+              env:
+                  SIGNING_KEY: ${{ secrets.APP_RELEASE_SIGNING_KEY }}
+              run: |
+                  umask 077
+                  key=$(mktemp)
+                  trap 'rm -f "$key"' EXIT
+                  printf '%s\n' "$SIGNING_KEY" > "$key"
+                  unset SIGNING_KEY
+                  id=io.github.napolitain.template
+                  sign() {
+                      ssh-keygen -Y sign -f "$key" -n "$id-$1-${TAG#v}" "$2"
+                      # Refuse to publish what installed apps would reject.
+                      ssh-keygen -Y verify -f release/signers -I release -n "$id-$1-${TAG#v}" -s "$2.sig" < "$2"
+                  }
+                  sign macos Template-macOS.zip
+                  sign windows-x64 Template-Windows-x64.zip
+                  sign linux-kde-x86_64 Template-Linux-KDE-x86_64.AppImage
+            - name: Publish all assets together
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  assets=(Template-macOS.zip Template-macOS.zip.sig Template-Windows-x64.zip Template-Windows-x64.zip.sig
+                          Template-Linux-KDE-x86_64.AppImage Template-Linux-KDE-x86_64.AppImage.sig)
+                  if gh release view "$TAG" --json isDraft,targetCommitish --jq '[.isDraft,.targetCommitish] | @tsv' > "$RUNNER_TEMP/existing"; then
+                      read -r draft target < "$RUNNER_TEMP/existing"
+                      [[ "$draft" == true && "$target" == "$GITHUB_SHA" ]] || exit 1
+                      gh release upload "$TAG" "${assets[@]}" --clobber
+                      gh release edit "$TAG" --draft=false --latest
+                  else
+                      gh release create "$TAG" "${assets[@]}" --target "$GITHUB_SHA" --title "Template ${TAG#v}" --generate-notes --latest
+                  fi

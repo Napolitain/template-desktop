@@ -1,0 +1,23 @@
+#!/bin/bash
+set -euo pipefail
+source=$(cd "$(dirname "$0")" && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/project/release" "$tmp/keys"
+cp "$source/new-key" "$source/signers-ready" "$tmp/project/release/"
+cd "$tmp/project"
+printf '# no keys yet\n' > release/signers
+if release/signers-ready; then echo 'A comment counted as a key.' >&2; exit 1; fi
+if release/new-key relative 2>/dev/null; then echo 'Accepted a relative path.' >&2; exit 1; fi
+if release/new-key "$PWD/key" 2>/dev/null; then echo 'Wrote a private key into the project.' >&2; exit 1; fi
+release/new-key "$tmp/keys/key" > /dev/null
+release/signers-ready
+printf 'asset' > asset
+ssh-keygen -Y sign -f "$tmp/keys/key" -n test asset 2>/dev/null
+ssh-keygen -Y verify -f release/signers -I release -n test -s asset.sig < asset > /dev/null
+if ssh-keygen -Y verify -f release/signers -I release -n other -s asset.sig < asset > /dev/null 2>&1; then
+    echo 'Accepted a signature for another purpose.' >&2
+    exit 1
+fi
+if release/new-key "$tmp/keys/second" 2>/dev/null; then echo 'Replaced a trusted key.' >&2; exit 1; fi
+echo 'Key creation, trust, misplaced keys and replacement checks passed.'

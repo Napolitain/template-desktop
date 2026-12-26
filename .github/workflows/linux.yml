@@ -1,0 +1,48 @@
+name: Linux
+on:
+    workflow_call:
+        inputs:
+            tag:
+                type: string
+                required: true
+            upload:
+                type: boolean
+                default: false
+
+permissions:
+    contents: read
+
+jobs:
+    plasma:
+        runs-on: ubuntu-26.04
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+            - name: Install Plasma build, packaging and test dependencies
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y --no-install-recommends qt6-base-dev qt6-wayland qt6-svg-plugins \
+                    libkf6statusnotifieritem-dev kwin-wayland dbus-daemon libgl1-mesa-dri \
+                    desktop-file-utils openssh-client curl file clang-21 clang-tidy-21 llvm-21 libclang-rt-21-dev jq cppcheck
+            - name: Test the app, release handoff and signed updater
+              run: |
+                  linux/build
+                  linux/tests/plasma-session
+            - name: Measure native C++ coverage
+              run: linux/tests/coverage
+            - name: Run clang-tidy and cppcheck on the Qt build
+              run: linux/tests/lint target/linux-coverage
+            - name: Build and exercise the release image in private KWin
+              env:
+                  TAG: ${{ inputs.tag }}
+              run: |
+                  linux/appimage/build "${TAG#v}"
+                  linux/tests/plasma-session target/linux-appimage linux/appimage/test target/Template-Linux-KDE-x86_64.AppImage
+            - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+              if: inputs.upload
+              with:
+                  name: linux-release
+                  path: target/Template-Linux-KDE-x86_64.AppImage
+                  if-no-files-found: error
