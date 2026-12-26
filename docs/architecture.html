@@ -1,0 +1,724 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>Architecture – Desktop template</title>
+        <link rel="stylesheet" href="assets/docs.css" />
+        <script defer src="assets/diagram.js"></script>
+    </head>
+    <body>
+        <nav aria-label="Project records">
+            <a href="architecture.html" aria-current="page">Architecture</a
+            ><a href="security.html">Security</a><a href="decisions.md">Decisions</a
+            ><a href="../README.md">README</a>
+        </nav>
+        <main>
+            <div class="prose">
+                <h1>Architecture</h1>
+                <p>
+                    One Rust core decides what the app does. A native app on each platform shows it,
+                    using that platform’s own toolkit. The sample is a small timer that counts only
+                    while someone is present; replace it with your app.
+                </p>
+                <p>
+                    Reasons for design choices belong in <a href="decisions.md">decisions.md</a>.
+                    Trust boundaries are in <a href="security.html">security.html</a>.
+                </p>
+            </div>
+            <section class="diagram" aria-labelledby="system">
+                <h2 id="system">System</h2>
+                <p>
+                    What runs on each platform. The core is told what happened and when; it answers
+                    with text and the time of the next change.
+                </p>
+                <script type="application/json">
+                    {
+                        "nodes": [
+                            {
+                                "id": "user",
+                                "label": "User",
+                                "column": 1,
+                                "row": 1,
+                                "kind": "actor",
+                                "detail": "Uses the window and the icon in the menu bar, system tray or notification area."
+                            },
+                            {
+                                "id": "mac",
+                                "label": "macOS adapter",
+                                "column": 2,
+                                "row": 1,
+                                "kind": "code",
+                                "detail": "macos/: Objective-C++ and AppKit. A menu-bar icon and one window."
+                            },
+                            {
+                                "id": "kde",
+                                "label": "KDE adapter",
+                                "column": 2,
+                                "row": 2,
+                                "kind": "code",
+                                "detail": "linux/kde/: C++ and Qt 6. A Plasma tray icon and one window on Wayland."
+                            },
+                            {
+                                "id": "win",
+                                "label": "Windows adapter",
+                                "column": 2,
+                                "row": 3,
+                                "kind": "code",
+                                "detail": "windows/: Rust and Win32. A notification-area icon and one window."
+                            },
+                            {
+                                "id": "bridge",
+                                "label": "CXX bridge",
+                                "column": 3,
+                                "row": 1,
+                                "kind": "code",
+                                "detail": "bridge/: typed C++ functions generated from Rust. It holds no behavior."
+                            },
+                            {
+                                "id": "core",
+                                "label": "Shared core",
+                                "column": 4,
+                                "row": 2,
+                                "kind": "code",
+                                "detail": "src/lib.rs: the timer, its rules and its text. It has no dependencies and never reads a clock."
+                            },
+                            {
+                                "id": "os",
+                                "label": "Operating system",
+                                "column": 1,
+                                "row": 2,
+                                "kind": "external",
+                                "detail": "Clock, screen lock, sleep and session notifications."
+                            }
+                        ],
+                        "groups": [
+                            {
+                                "label": "Native, one per platform",
+                                "nodes": ["mac", "kde", "win"]
+                            },
+                            {
+                                "label": "Shared Rust",
+                                "nodes": ["bridge", "core"]
+                            }
+                        ],
+                        "flows": [
+                            {
+                                "id": "full",
+                                "label": "Full flow",
+                                "include": ["mac", "kde", "win", "away"]
+                            },
+                            {
+                                "id": "mac",
+                                "label": "macOS",
+                                "steps": [
+                                    {
+                                        "from": "user",
+                                        "to": "mac",
+                                        "text": "Presses Start in the window or the menu."
+                                    },
+                                    {
+                                        "from": "mac",
+                                        "to": "bridge",
+                                        "text": "Calls toggle with the current uptime."
+                                    },
+                                    {
+                                        "from": "bridge",
+                                        "to": "core",
+                                        "text": "Passes the call on unchanged."
+                                    },
+                                    {
+                                        "from": "core",
+                                        "to": "bridge",
+                                        "text": "Returns the new text and when it next changes."
+                                    },
+                                    {
+                                        "from": "bridge",
+                                        "to": "mac",
+                                        "text": "The adapter sets the text and one timer."
+                                    },
+                                    {
+                                        "from": "mac",
+                                        "to": "user",
+                                        "text": "The window and the menu show the same text."
+                                    }
+                                ]
+                            },
+                            {
+                                "id": "kde",
+                                "label": "KDE Plasma",
+                                "steps": [
+                                    {
+                                        "from": "user",
+                                        "to": "kde",
+                                        "text": "Presses Start in the window or the tray menu."
+                                    },
+                                    {
+                                        "from": "kde",
+                                        "to": "bridge",
+                                        "text": "Uses the same bridge as macOS."
+                                    },
+                                    {
+                                        "from": "bridge",
+                                        "to": "core",
+                                        "text": "Passes the call on unchanged."
+                                    },
+                                    {
+                                        "from": "core",
+                                        "to": "bridge",
+                                        "text": "Returns the new text and when it next changes."
+                                    },
+                                    {
+                                        "from": "bridge",
+                                        "to": "kde",
+                                        "text": "The adapter sets the text and one timer."
+                                    },
+                                    {
+                                        "from": "kde",
+                                        "to": "user",
+                                        "text": "The window and the tray menu show the same text."
+                                    }
+                                ]
+                            },
+                            {
+                                "id": "win",
+                                "label": "Windows",
+                                "steps": [
+                                    {
+                                        "from": "user",
+                                        "to": "win",
+                                        "text": "Presses Start in the window or the menu."
+                                    },
+                                    {
+                                        "from": "win",
+                                        "to": "core",
+                                        "text": "Calls the core directly, because both are Rust."
+                                    },
+                                    {
+                                        "from": "core",
+                                        "to": "win",
+                                        "text": "Returns the new text and when it next changes."
+                                    },
+                                    {
+                                        "from": "win",
+                                        "to": "user",
+                                        "text": "The window and the menu show the same text."
+                                    }
+                                ]
+                            },
+                            {
+                                "id": "away",
+                                "label": "Lock or sleep",
+                                "steps": [
+                                    {
+                                        "from": "os",
+                                        "to": "mac",
+                                        "text": "Reports that the screen locked or the Mac is going to sleep."
+                                    },
+                                    {
+                                        "from": "os",
+                                        "to": "kde",
+                                        "text": "Plasma reports the lock and logind reports sleep."
+                                    },
+                                    {
+                                        "from": "os",
+                                        "to": "win",
+                                        "text": "Reports lock, disconnect, sleep and display changes."
+                                    },
+                                    {
+                                        "from": "win",
+                                        "to": "core",
+                                        "text": "Every adapter tells the core that nobody is present, and the core holds the timer."
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                </script>
+            </section>
+            <section class="diagram" aria-labelledby="update">
+                <h2 id="update">Updates</h2>
+                <p>How an installed release replaces itself (<a href="decisions.md">D-015</a>).</p>
+                <script type="application/json">
+                    {
+                        "nodes": [
+                            {
+                                "id": "github",
+                                "label": "GitHub release",
+                                "column": 1,
+                                "row": 1,
+                                "kind": "external",
+                                "detail": "The newest release and its signature files, public to everyone."
+                            },
+                            {
+                                "id": "app",
+                                "label": "Installed app",
+                                "column": 2,
+                                "row": 1,
+                                "kind": "code",
+                                "detail": "A release build. It checks at launch, once a day and from the menu."
+                            },
+                            {
+                                "id": "verify",
+                                "label": "Signature check",
+                                "column": 3,
+                                "row": 1,
+                                "kind": "gate",
+                                "detail": "ssh-keygen compares the download with the public key inside the installed app. The signature names the app, platform and version."
+                            },
+                            {
+                                "id": "inspect",
+                                "label": "Contents check",
+                                "column": 3,
+                                "row": 2,
+                                "kind": "gate",
+                                "detail": "macOS and Linux confirm the version of the download. macOS also checks the bundle identity and code signature."
+                            },
+                            {
+                                "id": "stage",
+                                "label": "Private staging folder",
+                                "column": 2,
+                                "row": 2,
+                                "kind": "store",
+                                "detail": "On the same disk as the app, so the final step is a rename."
+                            },
+                            {
+                                "id": "disk",
+                                "label": "App on disk",
+                                "column": 1,
+                                "row": 2,
+                                "kind": "store",
+                                "detail": "The file or bundle the user opens."
+                            }
+                        ],
+                        "groups": [
+                            {
+                                "label": "Installed app’s updater",
+                                "nodes": ["app", "verify", "inspect", "stage"]
+                            }
+                        ],
+                        "flows": [
+                            {
+                                "id": "full",
+                                "label": "Full flow",
+                                "include": ["fetch", "install"]
+                            },
+                            {
+                                "id": "fetch",
+                                "label": "Find and check",
+                                "steps": [
+                                    {
+                                        "from": "github",
+                                        "to": "app",
+                                        "text": "The app asks which release is newest and compares the dates. An equal or older one ends the check."
+                                    },
+                                    {
+                                        "from": "github",
+                                        "to": "app",
+                                        "text": "A newer archive and its signature arrive over HTTPS."
+                                    },
+                                    {
+                                        "from": "app",
+                                        "to": "verify",
+                                        "text": "Nothing is unpacked before the signature is checked."
+                                    }
+                                ]
+                            },
+                            {
+                                "id": "install",
+                                "label": "Install",
+                                "steps": [
+                                    {
+                                        "from": "verify",
+                                        "to": "inspect",
+                                        "text": "The signature is valid for this platform and version."
+                                    },
+                                    {
+                                        "from": "inspect",
+                                        "to": "stage",
+                                        "text": "The new app is ready next to the old one."
+                                    },
+                                    {
+                                        "from": "stage",
+                                        "to": "disk",
+                                        "text": "A rename swaps them. A failure leaves the old app in place."
+                                    },
+                                    {
+                                        "from": "disk",
+                                        "to": "app",
+                                        "text": "The menu offers Restart to Finish Update."
+                                    }
+                                ]
+                            },
+                            {
+                                "id": "reject",
+                                "label": "A bad download",
+                                "steps": [
+                                    {
+                                        "from": "github",
+                                        "to": "app",
+                                        "text": "The archive was changed, or an old one was offered as new."
+                                    },
+                                    {
+                                        "from": "app",
+                                        "to": "verify",
+                                        "text": "The signature is checked first."
+                                    },
+                                    {
+                                        "from": "verify",
+                                        "to": "app",
+                                        "text": "It does not match. The download is deleted and the menu offers a retry.",
+                                        "blocked": true
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                </script>
+            </section>
+            <section class="diagram" aria-labelledby="handoff">
+                <h2 id="handoff">Development and release side by side</h2>
+                <p>How a development build borrows the desktop from the installed app.</p>
+                <script type="application/json">
+                    {
+                        "nodes": [
+                            {
+                                "id": "dev",
+                                "label": "Developer",
+                                "column": 1,
+                                "row": 1,
+                                "kind": "actor",
+                                "detail": "Builds the app from a checkout."
+                            },
+                            {
+                                "id": "devapp",
+                                "label": "Template Dev",
+                                "column": 2,
+                                "row": 1,
+                                "kind": "code",
+                                "detail": "A development build with its own identity. It never updates itself."
+                            },
+                            {
+                                "id": "rel",
+                                "label": "Installed release",
+                                "column": 3,
+                                "row": 1,
+                                "kind": "code",
+                                "detail": "The copy the developer uses every day."
+                            },
+                            {
+                                "id": "desk",
+                                "label": "Desktop session",
+                                "column": 3,
+                                "row": 2,
+                                "kind": "store",
+                                "detail": "Only one of the two shows an icon and window at a time."
+                            },
+                            {
+                                "id": "helper",
+                                "label": "Watcher",
+                                "column": 2,
+                                "row": 2,
+                                "kind": "code",
+                                "detail": "A small helper process on macOS and Windows; the parked release itself on Linux."
+                            }
+                        ],
+                        "groups": [],
+                        "flows": [
+                            {
+                                "id": "full",
+                                "label": "Full flow",
+                                "include": ["take", "back"]
+                            },
+                            {
+                                "id": "take",
+                                "label": "Start Dev",
+                                "steps": [
+                                    {
+                                        "from": "dev",
+                                        "to": "devapp",
+                                        "text": "Runs the build script with its dev option."
+                                    },
+                                    {
+                                        "from": "devapp",
+                                        "to": "rel",
+                                        "text": "Asks a running release to step aside."
+                                    },
+                                    {
+                                        "from": "devapp",
+                                        "to": "helper",
+                                        "text": "The watcher waits for Dev to end."
+                                    },
+                                    {
+                                        "from": "devapp",
+                                        "to": "desk",
+                                        "text": "Dev shows its icon and window."
+                                    }
+                                ]
+                            },
+                            {
+                                "id": "back",
+                                "label": "Give it back",
+                                "steps": [
+                                    {
+                                        "from": "devapp",
+                                        "to": "helper",
+                                        "text": "Dev quits or crashes. The watcher notices either way."
+                                    },
+                                    {
+                                        "from": "helper",
+                                        "to": "rel",
+                                        "text": "The release starts or resumes."
+                                    },
+                                    {
+                                        "from": "rel",
+                                        "to": "desk",
+                                        "text": "The release is back. If none was running before, nothing starts."
+                                    }
+                                ]
+                            },
+                            {
+                                "id": "open",
+                                "label": "Open the release",
+                                "steps": [
+                                    {
+                                        "from": "dev",
+                                        "to": "rel",
+                                        "text": "Opens the installed app while Dev is running."
+                                    },
+                                    {
+                                        "from": "rel",
+                                        "to": "devapp",
+                                        "text": "Dev is asked to quit."
+                                    },
+                                    {
+                                        "from": "rel",
+                                        "to": "desk",
+                                        "text": "The release takes the desktop."
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                </script>
+            </section>
+            <section class="diagram" aria-labelledby="delivery">
+                <h2 id="delivery">From edit to release</h2>
+                <p>What a change goes through before people receive it.</p>
+                <script type="application/json">
+                    {
+                        "nodes": [
+                            {
+                                "id": "dev",
+                                "label": "Developer or agent",
+                                "column": 1,
+                                "row": 1,
+                                "kind": "actor",
+                                "detail": "Makes the change and records the decisions behind it."
+                            },
+                            {
+                                "id": "pre",
+                                "label": "pre-commit hooks",
+                                "column": 2,
+                                "row": 1,
+                                "kind": "gate",
+                                "detail": "File checks, clang-format, cargo fmt and Clippy. Set up with prek install."
+                            },
+                            {
+                                "id": "push",
+                                "label": "pre-push hooks",
+                                "column": 3,
+                                "row": 1,
+                                "kind": "gate",
+                                "detail": "Clippy, script tests and the Rust tests with the 80% line coverage gate."
+                            },
+                            {
+                                "id": "github",
+                                "label": "GitHub main",
+                                "column": 4,
+                                "row": 1,
+                                "kind": "store",
+                                "detail": "Pushes to main and pull requests start CI. A weekly schedule starts releases."
+                            },
+                            {
+                                "id": "hooks",
+                                "label": "CI hooks and Nix",
+                                "column": 4,
+                                "row": 2,
+                                "kind": "gate",
+                                "detail": "Both hook stages again, and the Nix package."
+                            },
+                            {
+                                "id": "native",
+                                "label": "CI native builds",
+                                "column": 3,
+                                "row": 2,
+                                "kind": "gate",
+                                "detail": "macOS, Linux and Windows build, run and measure their own app, each with an 80% line coverage gate."
+                            },
+                            {
+                                "id": "plan",
+                                "label": "Release plan",
+                                "column": 2,
+                                "row": 2,
+                                "kind": "gate",
+                                "detail": "release/plan: at most one release a day, only for new commits, and none without a signing key."
+                            },
+                            {
+                                "id": "sign",
+                                "label": "Build and sign",
+                                "column": 2,
+                                "row": 3,
+                                "kind": "gate",
+                                "detail": "Builds and tests every platform, signs each file and verifies it against release/signers."
+                            },
+                            {
+                                "id": "release",
+                                "label": "GitHub release",
+                                "column": 3,
+                                "row": 3,
+                                "kind": "store",
+                                "detail": "All three apps and their signatures, published together."
+                            }
+                        ],
+                        "groups": [
+                            {
+                                "label": "Your machine",
+                                "nodes": ["dev", "pre", "push"]
+                            },
+                            {
+                                "label": "Release workflow",
+                                "nodes": ["plan", "sign"]
+                            }
+                        ],
+                        "flows": [
+                            {
+                                "id": "full",
+                                "label": "Full flow",
+                                "include": ["change", "ci", "release"]
+                            },
+                            {
+                                "id": "change",
+                                "label": "Commit and push",
+                                "steps": [
+                                    {
+                                        "from": "dev",
+                                        "to": "pre",
+                                        "text": "git commit runs the fast checks."
+                                    },
+                                    {
+                                        "from": "pre",
+                                        "to": "push",
+                                        "text": "git push runs the tests."
+                                    },
+                                    {
+                                        "from": "push",
+                                        "to": "github",
+                                        "text": "Every check passed, so the commits are sent."
+                                    }
+                                ]
+                            },
+                            {
+                                "id": "ci",
+                                "label": "CI",
+                                "steps": [
+                                    {
+                                        "from": "github",
+                                        "to": "hooks",
+                                        "text": "The same hooks run on Linux."
+                                    },
+                                    {
+                                        "from": "github",
+                                        "to": "native",
+                                        "text": "Each platform tests its native code, which no single machine can do."
+                                    }
+                                ]
+                            },
+                            {
+                                "id": "release",
+                                "label": "Weekly release",
+                                "steps": [
+                                    {
+                                        "from": "github",
+                                        "to": "plan",
+                                        "text": "Every Monday, or on demand, the workflow looks for new commits."
+                                    },
+                                    {
+                                        "from": "plan",
+                                        "to": "sign",
+                                        "text": "There is something to release and a key to sign it."
+                                    },
+                                    {
+                                        "from": "sign",
+                                        "to": "release",
+                                        "text": "Every platform passed, so all files appear at once."
+                                    }
+                                ]
+                            },
+                            {
+                                "id": "nokey",
+                                "label": "No signing key",
+                                "steps": [
+                                    {
+                                        "from": "github",
+                                        "to": "plan",
+                                        "text": "The weekly run starts."
+                                    },
+                                    {
+                                        "from": "plan",
+                                        "to": "github",
+                                        "text": "release/signers lists no key. The run ends without publishing.",
+                                        "blocked": true
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                </script>
+            </section>
+            <div class="prose">
+                <h2>Where things are</h2>
+                <div class="table">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th scope="col">Path</th>
+                                <th scope="col">Holds</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><code>src/</code></td>
+                                <td>The shared core. Behavior belongs here.</td>
+                            </tr>
+                            <tr>
+                                <td><code>bridge/</code></td>
+                                <td>The typed interface that C++ and Objective-C++ call.</td>
+                            </tr>
+                            <tr>
+                                <td>
+                                    <code>macos/</code>, <code>linux/</code>, <code>windows/</code>
+                                </td>
+                                <td>
+                                    One native app each, with its build script, updater and tests.
+                                </td>
+                            </tr>
+                            <tr>
+                                <td><code>release/</code></td>
+                                <td>Trusted public keys, key setup and the release plan.</td>
+                            </tr>
+                            <tr>
+                                <td><code>nix/</code></td>
+                                <td>The Nix package for KDE.</td>
+                            </tr>
+                            <tr>
+                                <td><code>tools/rename</code></td>
+                                <td>Replaces the template’s names, once.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </main>
+    </body>
+</html>

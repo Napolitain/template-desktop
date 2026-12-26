@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>Security – Desktop template</title>
+        <link rel="stylesheet" href="assets/docs.css" />
+        <script defer src="assets/diagram.js"></script>
+    </head>
+    <body>
+        <nav aria-label="Project records">
+            <a href="architecture.html">Architecture</a
+            ><a href="security.html" aria-current="page">Security</a
+            ><a href="decisions.md">Decisions</a><a href="../README.md">README</a>
+        </nav>
+        <main>
+            <div class="prose">
+                <h1>Security</h1>
+                <p>
+                    What this project trusts, what protects it, and what is still open. It covers
+                    the template as supplied. A real project must also answer the questions at the
+                    end.
+                </p>
+            </div>
+            <section class="diagram" aria-labelledby="boundaries">
+                <h2 id="boundaries">Trust boundaries</h2>
+                <p>
+                    Where code, secrets and requests cross into the project and into installed apps.
+                </p>
+                <script type="application/json">
+                    {
+                        "nodes": [
+                            {
+                                "id": "crates",
+                                "label": "crates.io and packages",
+                                "column": 1,
+                                "row": 1,
+                                "kind": "external",
+                                "detail": "Rust crates, Ubuntu packages and the pinned AppImage tools."
+                            },
+                            {
+                                "id": "actions",
+                                "label": "GitHub Actions",
+                                "column": 1,
+                                "row": 2,
+                                "kind": "external",
+                                "detail": "Third-party actions, pinned to commit hashes."
+                            },
+                            {
+                                "id": "local",
+                                "label": "Other programs of the user",
+                                "column": 1,
+                                "row": 3,
+                                "kind": "external",
+                                "detail": "Anything running under the same account."
+                            },
+                            {
+                                "id": "lock",
+                                "label": "Lock file and checksums",
+                                "column": 2,
+                                "row": 1,
+                                "kind": "gate",
+                                "detail": "Cargo.lock for crates and SHA-256 sums for the AppImage tools."
+                            },
+                            {
+                                "id": "ci",
+                                "label": "CI runner",
+                                "column": 3,
+                                "row": 1,
+                                "kind": "code",
+                                "detail": "Builds every platform. Its token can only read, except in the job that publishes."
+                            },
+                            {
+                                "id": "secret",
+                                "label": "Signing key",
+                                "column": 3,
+                                "row": 2,
+                                "kind": "store",
+                                "detail": "The private key, held as a GitHub Actions secret and in your backup."
+                            },
+                            {
+                                "id": "release",
+                                "label": "GitHub release",
+                                "column": 4,
+                                "row": 1,
+                                "kind": "store",
+                                "detail": "Public files. Anyone who controls the account can replace them, but not sign them."
+                            },
+                            {
+                                "id": "verify",
+                                "label": "Signature check",
+                                "column": 4,
+                                "row": 3,
+                                "kind": "gate",
+                                "detail": "Runs in the installed app with the public key it was built with."
+                            },
+                            {
+                                "id": "app",
+                                "label": "Installed app",
+                                "column": 3,
+                                "row": 3,
+                                "kind": "code",
+                                "detail": "Runs with the user’s rights and has no network service."
+                            }
+                        ],
+                        "groups": [
+                            {
+                                "label": "Outside your control",
+                                "nodes": ["crates", "actions", "local"]
+                            },
+                            {
+                                "label": "GitHub",
+                                "nodes": ["ci", "secret", "release"]
+                            }
+                        ],
+                        "flows": [
+                            {
+                                "id": "full",
+                                "label": "All flows",
+                                "include": ["build", "update", "local"]
+                            },
+                            {
+                                "id": "build",
+                                "label": "Build and sign",
+                                "steps": [
+                                    {
+                                        "from": "crates",
+                                        "to": "lock",
+                                        "text": "Each download is compared with its recorded checksum. Ubuntu packages are checked by apt instead."
+                                    },
+                                    {
+                                        "from": "lock",
+                                        "to": "ci",
+                                        "text": "Only matching files are built."
+                                    },
+                                    {
+                                        "from": "actions",
+                                        "to": "ci",
+                                        "text": "An action’s code cannot change without a commit here."
+                                    },
+                                    {
+                                        "from": "secret",
+                                        "to": "ci",
+                                        "text": "Only the signing step receives the key."
+                                    },
+                                    {
+                                        "from": "ci",
+                                        "to": "release",
+                                        "text": "Signed files are verified, then published."
+                                    }
+                                ]
+                            },
+                            {
+                                "id": "update",
+                                "label": "Update an app",
+                                "steps": [
+                                    {
+                                        "from": "release",
+                                        "to": "verify",
+                                        "text": "The app downloads a file and its signature."
+                                    },
+                                    {
+                                        "from": "verify",
+                                        "to": "app",
+                                        "text": "The signature matches this app, platform and version, so it is installed."
+                                    }
+                                ]
+                            },
+                            {
+                                "id": "forged",
+                                "label": "A replaced release",
+                                "steps": [
+                                    {
+                                        "from": "release",
+                                        "to": "verify",
+                                        "text": "Someone who took over the account uploads their own file."
+                                    },
+                                    {
+                                        "from": "verify",
+                                        "to": "release",
+                                        "text": "They do not have the key, so every installed app refuses it.",
+                                        "blocked": true
+                                    }
+                                ]
+                            },
+                            {
+                                "id": "local",
+                                "label": "Other programs",
+                                "steps": [
+                                    {
+                                        "from": "local",
+                                        "to": "app",
+                                        "text": "Programs of the same user can ask the app to show itself or quit. The app offers them nothing more."
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                </script>
+            </section>
+            <div class="prose">
+                <h2>Protections in place</h2>
+                <div class="table">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th scope="col">Protection</th>
+                                <th scope="col">Protects against</th>
+                                <th scope="col">Enforced by</th>
+                                <th scope="col">Decision</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td>Signed updates</td>
+                                <td>A replaced or altered release reaching users</td>
+                                <td>
+                                    Ed25519 signature checked before unpacking; tested on all three
+                                    platforms
+                                </td>
+                                <td><a href="decisions.md">D-015</a></td>
+                            </tr>
+                            <tr>
+                                <td>Signatures name the app, platform and version</td>
+                                <td>An old or foreign file offered as an update</td>
+                                <td>Signature namespace, and only newer dates are installed</td>
+                                <td><a href="decisions.md">D-015</a></td>
+                            </tr>
+                            <tr>
+                                <td>No key, no update</td>
+                                <td>Shipping an app that trusts nobody’s or the template’s key</td>
+                                <td>
+                                    <code>release/signers</code> is empty until
+                                    <code>release/new-key</code> runs
+                                </td>
+                                <td>None recorded</td>
+                            </tr>
+                            <tr>
+                                <td>Atomic replacement</td>
+                                <td>A half-written app after a crash or full disk</td>
+                                <td>Staging folder on the same disk, then a rename</td>
+                                <td>None recorded</td>
+                            </tr>
+                            <tr>
+                                <td>
+                                    Unsafe code is forbidden in the core and isolated on Windows
+                                </td>
+                                <td>Memory errors</td>
+                                <td>
+                                    <code>Cargo.toml</code> lints; every unsafe block needs a
+                                    <code>SAFETY</code> comment
+                                </td>
+                                <td><a href="decisions.md">D-009</a></td>
+                            </tr>
+                            <tr>
+                                <td>Strict native warnings and analysis</td>
+                                <td>Memory and lifetime mistakes in C++</td>
+                                <td>
+                                    <code>-Werror</code>, clang-tidy and cppcheck for Linux;
+                                    <code>-Werror</code> for macOS
+                                </td>
+                                <td>None recorded</td>
+                            </tr>
+                            <tr>
+                                <td>Pinned actions and a read-only CI token</td>
+                                <td>A changed action or build step altering the repository</td>
+                                <td>
+                                    Commit hashes and <code>permissions</code> in every workflow
+                                </td>
+                                <td>None recorded</td>
+                            </tr>
+                            <tr>
+                                <td>Private key check</td>
+                                <td>Publishing a private key</td>
+                                <td>
+                                    <code>detect-private-key</code> on pre-commit and in CI;
+                                    <code>release/new-key</code> refuses to write inside the
+                                    repository
+                                </td>
+                                <td><a href="decisions.md">D-002</a></td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+                <h2>Known gaps</h2>
+                <div class="table">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th scope="col">Gap</th>
+                                <th scope="col">Risk</th>
+                                <th scope="col">Next step</th>
+                                <th scope="col">Decision</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td>macOS builds are signed ad hoc and not notarized</td>
+                                <td>
+                                    Gatekeeper blocks the first launch, and users learn to bypass it
+                                </td>
+                                <td>
+                                    Join the Apple Developer Program and notarize in the release
+                                    workflow
+                                </td>
+                                <td>None recorded</td>
+                            </tr>
+                            <tr>
+                                <td>Windows builds have no Authenticode signature</td>
+                                <td>SmartScreen warns, and Smart App Control blocks the app</td>
+                                <td>Buy or apply for a code-signing certificate</td>
+                                <td>None recorded</td>
+                            </tr>
+                            <tr>
+                                <td>One signing key with no replacement plan</td>
+                                <td>A lost key ends updates; a stolen key signs anything</td>
+                                <td>
+                                    Decide where the backup lives and whether to trust a second key
+                                    in advance
+                                </td>
+                                <td>None recorded</td>
+                            </tr>
+                            <tr>
+                                <td>
+                                    The signing key is readable by anyone who can change workflows
+                                    on <code>main</code>
+                                </td>
+                                <td>A compromised account could sign a release</td>
+                                <td>
+                                    Put the secret in a protected GitHub environment with a required
+                                    reviewer
+                                </td>
+                                <td>None recorded</td>
+                            </tr>
+                            <tr>
+                                <td>The first download is not verified automatically</td>
+                                <td>A replaced file reaches new users</td>
+                                <td>
+                                    Publish the public key and the verification command somewhere
+                                    else too
+                                </td>
+                                <td>None recorded</td>
+                            </tr>
+                            <tr>
+                                <td>The key check does not recognise passwords or API tokens</td>
+                                <td>A leaked credential in public history</td>
+                                <td>Turn on GitHub secret scanning or add a scanner</td>
+                                <td>None recorded</td>
+                            </tr>
+                            <tr>
+                                <td>No known-vulnerability scan</td>
+                                <td>A crate with a published advisory goes unnoticed</td>
+                                <td>Decide whether to add <code>cargo deny</code></td>
+                                <td>None recorded</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+                <p>
+                    Accepting a gap is a decision: record it in
+                    <a href="decisions.md">decisions.md</a> and put its ID in the last column.
+                </p>
+                <h2>Questions to answer</h2>
+                <p>Nobody has answered these yet. Agents must ask the user, not guess.</p>
+                <ol>
+                    <li>Who uses this app, and on which systems?</li>
+                    <li>
+                        What data does it handle, and what would happen if it leaked, changed or
+                        disappeared?
+                    </li>
+                    <li>
+                        Which files, devices and network services does it need, and can it do
+                        without any of them?
+                    </li>
+                    <li>Who may publish a release, and who holds the backup of the signing key?</li>
+                    <li>Which laws, contracts or store rules apply?</li>
+                    <li>Who responds to a security problem, and how do people report one?</li>
+                </ol>
+            </div>
+        </main>
+    </body>
+</html>
