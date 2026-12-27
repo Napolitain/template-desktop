@@ -1,6 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 plan="$(cd "$(dirname "$0")" && pwd)/plan"
+# A hook can export the calling repository's absolute Git directory. Changing
+# directories alone would let git init and git config modify that checkout.
+local_vars=$(git rev-parse --local-env-vars)
+while IFS= read -r name; do unset "$name"; done <<<"$local_vars"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"

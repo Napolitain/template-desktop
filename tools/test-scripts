@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-release/test-plan
+# Simulate an enclosing submodule hook without putting this checkout at risk.
+outer=$(mktemp -d)
+trap 'rm -rf "$outer"' EXIT
+GIT_DIR="$outer/repo.git" GIT_WORK_TREE="$outer" GIT_INDEX_FILE="$outer/index" release/test-plan
+if [[ -e "$outer/repo.git" || -e "$outer/index" ]]; then
+    echo 'The release test wrote to the calling repository.' >&2
+    exit 1
+fi
 release/test-new-key
 tools/test-rename
