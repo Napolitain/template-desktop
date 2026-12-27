@@ -9,7 +9,7 @@ behavior, and each platform has a small native app. Releases update themselves w
 signed downloads. Hooks run via [prek](https://prek.j178.dev).
 
 ```
-src/            shared core: behavior and text, no platform code
+src/            shared core: behavior, settings defaults and text, no platform code
 bridge/         typed CXX interface to the core for C++ and Objective-C++
 macos/          menu-bar app and window (Objective-C++, AppKit)
 linux/          Plasma tray app and window (C++, Qt 6), AppImage
@@ -113,14 +113,54 @@ together as `vYYYY.MM.DD`:
 | `Template-Windows-x64.zip` | x64, and Arm through emulation |
 | `Template-Linux-KDE-x86_64.AppImage` | Plasma Wayland on Ubuntu 26.04 or a system with compatible libraries |
 
-Release builds check at launch, once a day and from the menu. They compare the version,
-verify the signature before unpacking, replace the app in one step and offer
-**Restart to Finish Update**. The repository must be public, since apps download without
-signing in.
+The macOS and Windows releases and the KDE AppImage check for updates at launch and
+once a day by default. They compare versions, verify the signature before unpacking,
+replace the app in one step and offer **Restart to Finish Update**. The repository must
+be public, since apps download without signing in.
 
 The template has no Apple notarization or Windows Authenticode signature. Both systems
 warn on the first launch, and Smart App Control blocks the Windows app. `Template.exe`
 has no icon of its own in Explorer.
+
+## Per-user settings
+
+Uncheck **Automatic updates** in the menu bar or tray to stop launch and daily
+checks. The choice survives restarts. A check already in progress can finish.
+**Check for Updates…** still checks and installs a verified release. On macOS and
+Windows, `--check-for-updates` works too. Turning automatic checks back on starts a
+check immediately unless an update is already in progress or waiting for a restart.
+Dev and native Linux packages such as the Nix build have no built-in updater.
+
+### Disable checks before first launch
+
+To avoid even the first request on a managed computer, set the preference before
+opening the app. These examples use the original template identifier. Substitute
+the identifier passed to `tools/rename`, such as `com.example.notes`. The user can
+change the preference later.
+
+| Platform | Per-user setting |
+|---|---|
+| macOS | `defaults write io.github.napolitain.template AutomaticUpdates -bool false` |
+| Windows | `reg.exe add HKCU\Software\io.github.napolitain.template /v AutomaticUpdates /t REG_DWORD /d 0 /f` |
+| Linux AppImage | Add the lines below to `$XDG_CONFIG_HOME/io.github.napolitain.template/settings.conf`. If the config home is unset or relative, use `~/.config` as its base. |
+
+```ini
+[General]
+AutomaticUpdates=false
+```
+
+Linux reads managed symlinks and read-only files. It leaves them in place and shows
+**Could not save setting** if you try to change a value from the tray. Writes to
+ordinary files preserve other keys, comments and sections.
+
+### Add a preference
+
+Define its type, default and shared behavior in [src/settings.rs](src/settings.rs).
+Expose the calls for the C++ and Objective-C++ adapters in [bridge/](bridge/).
+Store the value under the app identifier in [macOS user defaults](macos/Settings.mm),
+[the Windows registry](windows/src/settings.rs) or [a plain Linux file](linux/Settings.cpp).
+The Linux store has no Qt or KDE dependency. Dev uses the identifier with `.dev`
+appended. Keep the menu in sync with the last saved value if a write fails.
 
 ## Optional Nix package and shell
 

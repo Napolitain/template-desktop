@@ -3,11 +3,11 @@
 
 use crate::icon::alpha;
 use crate::menu::Entry;
-use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, LPARAM, WPARAM};
+use crate::win;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS, HBITMAP,
 };
-use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
@@ -15,9 +15,9 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, GetSystemMetrics, HICON, HMENU, ICONINFO,
-    MF_GRAYED, MF_SEPARATOR, MF_STRING, PostMessageW, SM_CXSMICON, SM_MENUDROPALIGNMENT,
-    SetForegroundWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
-    TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_NULL,
+    MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, PostMessageW, SM_CXSMICON,
+    SM_MENUDROPALIGNMENT, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY,
+    TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_NULL,
 };
 use windows::core::{HSTRING, Owned, PCWSTR};
 
@@ -95,21 +95,7 @@ const PERSONALIZE: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\
 
 /// Whether the taskbar uses the light theme, so the icon should be dark.
 fn light_taskbar() -> bool {
-    let mut light = 0u32;
-    let mut bytes = 4u32;
-    // SAFETY: `light` is a writable DWORD of `bytes` bytes.
-    let status = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            &HSTRING::from(PERSONALIZE),
-            &HSTRING::from("SystemUsesLightTheme"),
-            RRF_RT_REG_DWORD,
-            None,
-            Some((&raw mut light).cast()),
-            Some(&raw mut bytes),
-        )
-    };
-    status == ERROR_SUCCESS && light != 0
+    matches!(win::user_dword(PERSONALIZE, "SystemUsesLightTheme"), Ok(Some(value)) if value != 0)
 }
 
 fn icon_size(hwnd: HWND) -> u32 {
@@ -204,12 +190,15 @@ fn build_menu(entries: &[Entry]) -> Option<Owned<HMENU>> {
                     command,
                     text,
                     enabled,
+                    checked,
                 } => {
-                    let flags = if *enabled {
-                        MF_STRING
-                    } else {
-                        MF_STRING | MF_GRAYED
-                    };
+                    let mut flags = MF_STRING;
+                    if !enabled {
+                        flags |= MF_GRAYED;
+                    }
+                    if *checked {
+                        flags |= MF_CHECKED;
+                    }
                     AppendMenuW(
                         *menu,
                         flags,
@@ -251,7 +240,7 @@ mod tests {
     use super::*;
     use crate::menu::{Updates, entries};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetIconInfo, GetMenuItemCount, GetMenuStringW, MF_BYPOSITION,
+        GetIconInfo, GetMenuItemCount, GetMenuState, GetMenuStringW, MF_BYPOSITION,
     };
 
     #[test]
@@ -280,7 +269,9 @@ mod tests {
 
     #[test]
     fn menus_keep_their_order_and_text() {
-        let list = entries("Template", "Ready", "Start", Some(Updates::Checking));
+        let mut updates = Updates::default();
+        assert_eq!(updates.request(false), crate::menu::Request::Check);
+        let list = entries("Template", "Ready", "Start", Some(updates));
         let menu = build_menu(&list).unwrap_or_else(|| unreachable!());
         let text = |index: i32| {
             let mut buffer = [0u16; 64];
@@ -296,11 +287,15 @@ mod tests {
             String::from_utf16_lossy(&buffer[..usize::try_from(len).unwrap_or(0)])
         };
         // SAFETY: counts items of a live menu.
-        assert_eq!(unsafe { GetMenuItemCount(Some(*menu)) }, 8);
+        assert_eq!(unsafe { GetMenuItemCount(Some(*menu)) }, 9);
         assert_eq!(text(0), "Ready");
         assert_eq!(text(2), "Open Template");
         assert_eq!(text(3), "Start");
-        assert_eq!(text(6), "Checking for Updates…");
-        assert_eq!(text(7), "Quit Template");
+        assert_eq!(text(6), "Automatic updates");
+        // SAFETY: index 6 is an item in the live menu above.
+        let flags = unsafe { GetMenuState(*menu, 6, MF_BYPOSITION) };
+        assert_ne!(flags & MF_CHECKED.0, 0);
+        assert_eq!(text(7), "Checking for Updates…");
+        assert_eq!(text(8), "Quit Template");
     }
 }

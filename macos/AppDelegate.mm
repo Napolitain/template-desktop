@@ -1,13 +1,7 @@
 #import "AppDelegate.h"
 #import "ReleaseUpdater.h"
-#include "app-bridge/src/lib.rs.h"
+#import "Settings.h"
 #include <optional>
-
-static NSString *text(const rust::String &value) {
-    return [[NSString alloc] initWithBytes:value.data()
-                                    length:value.size()
-                                  encoding:NSUTF8StringEncoding];
-}
 
 @implementation AppDelegate {
     std::optional<rust::Box<core::Timer>> _timer;
@@ -75,7 +69,9 @@ static NSString *text(const rust::String &value) {
         .target = self;
     [menu addItem:NSMenuItem.separatorItem];
     if ([NSBundle.mainBundle.infoDictionary[@"AppReleaseBuild"] boolValue])
-        _updater = [[ReleaseUpdater alloc] initWithMenu:menu];
+        _updater = [[ReleaseUpdater alloc]
+            initWithMenu:menu
+                defaults:NSUserDefaults.standardUserDefaults];
     [menu addItemWithTitle:[@"Quit " stringByAppendingString:name]
                     action:@selector(terminate:)
              keyEquivalent:@"q"]

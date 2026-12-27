@@ -42,22 +42,37 @@ void App::setupMenu(AppImageUpdate *updates) {
     });
     menu.addSeparator();
     if (updates != nullptr && updates->enabled()) {
-        auto *item = menu.addAction(updates->menuText(), updates, [updates] {
-            if (updates->ready()) {
-                updates->restartIfReady();
-            } else {
-                updates->check();
-            }
-        });
-        auto refreshItem = [updates, item] {
-            item->setText(updates->menuText());
-            item->setEnabled(!updates->checking());
-        };
-        connect(updates, &AppImageUpdate::changed, item, refreshItem);
-        refreshItem();
+        addUpdates(menu, *updates);
     }
     menu.addAction("Quit " + name, qApp, &QCoreApplication::quit);
     connect(&menu, &QMenu::aboutToShow, this, &App::refresh);
+}
+
+void App::addUpdates(QMenu &menu, AppImageUpdate &updates) {
+    auto *automatic = menu.addAction(text(core::automatic_updates_label()));
+    automatic->setCheckable(true);
+    automatic->setChecked(updates.automatic());
+    auto *error = menu.addAction(text(core::save_failed_label()));
+    error->setEnabled(false);
+    error->setVisible(false);
+    connect(automatic, &QAction::triggered, &updates,
+            [&updates, automatic, error](bool enabled) {
+                error->setVisible(!updates.setAutomatic(enabled));
+                automatic->setChecked(updates.automatic());
+            });
+    auto *item = menu.addAction(updates.menuText(), &updates, [&updates] {
+        if (updates.ready()) {
+            updates.restartIfReady();
+        } else {
+            updates.check();
+        }
+    });
+    auto refreshItem = [&updates, item] {
+        item->setText(updates.menuText());
+        item->setEnabled(!updates.checking());
+    };
+    connect(&updates, &AppImageUpdate::changed, item, refreshItem);
+    refreshItem();
 }
 
 std::uint64_t App::monotonicMilliseconds() {

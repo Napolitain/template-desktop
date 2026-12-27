@@ -4,7 +4,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+APP_TEST_PREFERENCES="io.github.napolitain.template.tests.$(/usr/bin/uuidgen)"
+export APP_TEST_PREFERENCES
+cleanup() {
+    /usr/bin/defaults delete "$APP_TEST_PREFERENCES" >/dev/null 2>&1 || true
+    rm -rf "$tmp"
+}
+trap cleanup EXIT
 mkdir -p "$tmp/bin" "$tmp/assets" "$tmp/new"
 app="$tmp/Template.app"
 exe="$app/Contents/MacOS/Template"
@@ -32,6 +38,7 @@ set -eu
 url="${!#}"
 case "$url" in
     https://github.com/Napolitain/template-desktop/releases/latest)
+        if [[ -n ${APP_TEST_CHECKS:-} ]]; then echo check >> "$APP_TEST_CHECKS"; fi
         printf 'https://github.com/Napolitain/template-desktop/releases/tag/%s' "$APP_TEST_TAG";;
     "https://github.com/Napolitain/template-desktop/releases/download/$APP_TEST_TAG/"*)
         if [[ -n "${APP_TEST_FAIL_ONCE:-}" && -e "$APP_TEST_FAIL_ONCE" ]]; then rm "$APP_TEST_FAIL_ONCE"; exit 22; fi
@@ -69,6 +76,15 @@ stamp "$app" 2025.01.01
 stamp "$tmp/new/Template.app" 2025.01.08
 /usr/bin/ditto -c -k --keepParent "$tmp/new/Template.app" "$asset"
 /usr/bin/ssh-keygen -Y sign -f "$tmp/key" -n io.github.napolitain.template-macos-2025.01.08 "$asset"
+# Check both a preconfigured opt-out and the one saved by the first process.
+/usr/bin/defaults write "$APP_TEST_PREFERENCES" AutomaticUpdates -bool false
+for launch in first second; do
+    APP_TEST_TAG=v2025.01.01 APP_TEST_UPDATER=opt-out APP_TEST_CHECKS="$tmp/$launch" "$app/Contents/MacOS/Template"
+    # Only the manual request and re-enabling should reach the local curl fixture.
+    [[ $(wc -l < "$tmp/$launch") -eq 2 ]]
+    [[ $(/usr/bin/defaults read "$APP_TEST_PREFERENCES" AutomaticUpdates) == 0 ]]
+done
+/usr/bin/defaults delete "$APP_TEST_PREFERENCES"
 touch "$tmp/offline"
 APP_TEST_FAIL_ONCE="$tmp/offline" APP_TEST_UPDATER=1 "$app/Contents/MacOS/Template"
 [[ "$(/usr/bin/plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" == 2025.01.08 ]] || exit 1

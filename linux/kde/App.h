@@ -22,6 +22,7 @@ public:
 private:
     static std::uint64_t monotonicMilliseconds();
     void setupMenu(AppImageUpdate *updates);
+    static void addUpdates(QMenu &menu, AppImageUpdate &updates);
     void toggle();
     void refresh();
     std::function<std::uint64_t()> now;

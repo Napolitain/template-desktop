@@ -1,5 +1,7 @@
 //! Notification-area menu contents and the updater's menu state.
 
+use app_core::settings::{AUTOMATIC_UPDATES_LABEL, SAVE_FAILED, Settings};
+
 /// Actions the menu can send.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
@@ -14,6 +16,8 @@ pub enum Command {
     Updates = 4,
     /// Clear the timer.
     Reset = 5,
+    /// Start or stop automatic checks.
+    ToggleAutomatic = 6,
 }
 
 impl Command {
@@ -26,6 +30,7 @@ impl Command {
             3 => Some(Self::Quit),
             4 => Some(Self::Updates),
             5 => Some(Self::Reset),
+            6 => Some(Self::ToggleAutomatic),
             _ => None,
         }
     }
@@ -44,6 +49,8 @@ pub enum Entry {
         text: String,
         /// Whether the item can be chosen.
         enabled: bool,
+        /// Whether to show a checkmark.
+        checked: bool,
     },
     /// A divider.
     Separator,
@@ -57,6 +64,7 @@ pub fn entries(name: &str, status: &str, toggle: &str, updates: Option<Updates>)
         command,
         text: text.into(),
         enabled: true,
+        checked: false,
     };
     let mut menu = vec![
         Entry::Label(status.into()),
@@ -68,9 +76,19 @@ pub fn entries(name: &str, status: &str, toggle: &str, updates: Option<Updates>)
     ];
     if let Some(updates) = updates {
         menu.push(Entry::Action {
+            command: Command::ToggleAutomatic,
+            text: AUTOMATIC_UPDATES_LABEL.into(),
+            enabled: true,
+            checked: updates.settings.automatic_updates(),
+        });
+        if updates.save_failed {
+            menu.push(Entry::Label(SAVE_FAILED.into()));
+        }
+        menu.push(Entry::Action {
             command: Command::Updates,
             text: updates.label().into(),
-            enabled: updates != Updates::Checking,
+            enabled: updates.state != State::Checking,
+            checked: false,
         });
     }
     menu.push(action(Command::Quit, &format!("Quit {name}")));
@@ -117,7 +135,16 @@ impl Outcome {
 
 /// The updater's menu state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Updates {
+pub struct Updates {
+    /// Last successfully loaded or saved preferences.
+    pub settings: Settings,
+    /// Whether the last attempt to save failed.
+    pub save_failed: bool,
+    state: State,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum State {
     /// No check has finished yet.
     #[default]
     Idle,
@@ -139,23 +166,33 @@ pub enum Request {
 }
 
 impl Updates {
+    /// Start idle with this user's preferences.
+    #[must_use]
+    pub const fn new(settings: Settings) -> Self {
+        Self {
+            settings,
+            save_failed: false,
+            state: State::Idle,
+        }
+    }
+
     /// Menu text.
     #[must_use]
     pub const fn label(self) -> &'static str {
-        match self {
-            Self::Idle => "Check for Updates…",
-            Self::Checking => "Checking for Updates…",
-            Self::Done(Outcome::Installed) => "Restart to Finish Update",
-            Self::Done(Outcome::Current) => "Up to Date · Check Again",
-            Self::Done(Outcome::Busy) => "Update in Progress · Check Again",
-            Self::Done(Outcome::Failed) => "Update Unavailable · Retry",
+        match self.state {
+            State::Idle => "Check for Updates…",
+            State::Checking => "Checking for Updates…",
+            State::Done(Outcome::Installed) => "Restart to Finish Update",
+            State::Done(Outcome::Current) => "Up to Date · Check Again",
+            State::Done(Outcome::Busy) => "Update in Progress · Check Again",
+            State::Done(Outcome::Failed) => "Update Unavailable · Retry",
         }
     }
 
     /// Whether an installed update waits for a restart.
     #[must_use]
     pub const fn installed(self) -> bool {
-        matches!(self, Self::Done(Outcome::Installed))
+        matches!(self.state, State::Done(Outcome::Installed))
     }
 
     /// Handle a check request. Manual requests restart into an installed update.
@@ -167,16 +204,16 @@ impl Updates {
                 Request::Ignore
             };
         }
-        if matches!(self, Self::Checking) {
+        if matches!(self.state, State::Checking) || !self.settings.allows_check(manual) {
             return Request::Ignore;
         }
-        *self = Self::Checking;
+        self.state = State::Checking;
         Request::Check
     }
 
     /// Record a finished check.
     pub const fn finish(&mut self, outcome: Outcome) {
-        *self = Self::Done(outcome);
+        self.state = State::Done(outcome);
     }
 }
 
@@ -219,10 +256,25 @@ mod tests {
 
     #[test]
     fn release_menu_adds_updates() {
-        let menu = entries("Template", "Ready", "Start", Some(Updates::Checking));
+        let mut updates = Updates::default();
+        assert_eq!(updates.request(false), Request::Check);
+        let menu = entries("Template", "Ready", "Start", Some(updates));
+        assert!(matches!(
+            menu[6],
+            Entry::Action {
+                command: Command::ToggleAutomatic,
+                checked: true,
+                enabled: true,
+                ..
+            }
+        ));
         assert_eq!(
             texts(&menu)[6..],
-            ["[Checking for Updates…]", "Quit Template"]
+            [
+                "Automatic updates",
+                "[Checking for Updates…]",
+                "Quit Template"
+            ]
         );
         let commands: Vec<_> = menu
             .iter()
@@ -234,7 +286,7 @@ mod tests {
         for command in &commands {
             assert_eq!(Command::from_id(*command as u32), Some(*command));
         }
-        assert_eq!(commands.len(), 5);
+        assert_eq!(commands.len(), 6);
         assert_eq!(Command::from_id(0), None);
     }
 
@@ -269,7 +321,8 @@ mod tests {
             ("Another update is in progress.", false)
         );
         assert_eq!(Outcome::Failed.report(), ("Update failed.", false));
-        let mut updates = Updates::Checking;
+        let mut updates = Updates::default();
+        assert_eq!(updates.request(true), Request::Check);
         updates.finish(Outcome::Installed);
         assert_eq!(
             Outcome::from_code(Outcome::Installed as usize),
@@ -280,5 +333,37 @@ mod tests {
         assert!(updates.installed());
         assert_eq!(updates.request(false), Request::Ignore);
         assert_eq!(updates.request(true), Request::Restart);
+    }
+
+    #[test]
+    fn disabled_checks_allow_manual_updates_and_restarts() {
+        let mut settings = Settings::default();
+        settings.set_automatic_updates(false);
+        let mut updates = Updates::new(settings);
+        assert_eq!(updates.request(false), Request::Ignore);
+        let menu = entries("Template", "Ready", "Start", Some(updates));
+        assert!(matches!(
+            menu[6],
+            Entry::Action {
+                command: Command::ToggleAutomatic,
+                checked: false,
+                enabled: true,
+                ..
+            }
+        ));
+        assert_eq!(texts(&menu)[7], "Check for Updates…");
+        assert_eq!(updates.request(true), Request::Check);
+        updates.finish(Outcome::Installed);
+        assert_eq!(updates.request(false), Request::Ignore);
+        assert_eq!(updates.request(true), Request::Restart);
+    }
+
+    #[test]
+    fn failed_writes_keep_the_last_choice_visible() {
+        let mut updates = Updates::new(Settings::default());
+        updates.save_failed = true;
+        let menu = entries("Template", "Ready", "Start", Some(updates));
+        assert!(matches!(menu[6], Entry::Action { checked: true, .. }));
+        assert_eq!(texts(&menu)[7], "(Could not save setting)");
     }
 }

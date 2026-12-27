@@ -6,6 +6,7 @@ use crate::flavor::Flavor;
 use crate::menu::{self, Command, Entry, Outcome, Request, Updates};
 use crate::presence::{Absence, Change};
 use crate::session::{self, Registration};
+use crate::settings;
 use crate::tray::{self, Tray};
 use crate::update;
 use crate::win::{WindowId, clock_ms};
@@ -268,6 +269,34 @@ impl App {
         }
     }
 
+    fn schedule_updates(&mut self) {
+        let Some(updates) = self.updates else {
+            return;
+        };
+        let hwnd = Some(self.window.hwnd());
+        // SAFETY: this thread owns both the live app window and its daily timer.
+        unsafe {
+            if !updates.settings.automatic_updates() || updates.installed() {
+                let _ = KillTimer(hwnd, TIMER_DAILY);
+                return;
+            }
+            SetCoalescableTimer(hwnd, TIMER_DAILY, DAY_MS, None, DAY_TOLERANCE_MS);
+        }
+        self.request_updates(false);
+    }
+
+    fn toggle_automatic(&mut self) {
+        let Some(updates) = &mut self.updates else {
+            return;
+        };
+        let enabled = !updates.settings.automatic_updates();
+        updates.save_failed = !settings::save_automatic_updates(self.flavor, enabled);
+        if !updates.save_failed {
+            updates.settings.set_automatic_updates(enabled);
+            self.schedule_updates();
+        }
+    }
+
     fn request_updates(&mut self, manual: bool) {
         let Some(updates) = &mut self.updates else {
             return;
@@ -327,6 +356,9 @@ impl App {
             Event::Updated(outcome) => {
                 if let Some(updates) = &mut self.updates {
                     updates.finish(outcome);
+                    if updates.installed() {
+                        self.schedule_updates();
+                    }
                 }
             }
             Event::Menu { x, y } => {
@@ -337,6 +369,7 @@ impl App {
                 };
             }
             Event::Command(Command::Updates) => self.request_updates(true),
+            Event::Command(Command::ToggleAutomatic) => self.toggle_automatic(),
             Event::Command(Command::Quit) | Event::Quit => return After::Quit,
         }
         After::Nothing
@@ -470,7 +503,7 @@ pub fn start(flavor: Flavor, options: Options) -> windows::core::Result<Handle> 
         present: options.present,
         timer: Timer::new(),
         absence: session::initial(),
-        updates: flavor.release.map(|_| Updates::default()),
+        updates: flavor.release.map(|_| Updates::new(settings::load(flavor))),
         restarting: false,
         clock_offset: 0,
         tray: options.tray.then(|| Tray::add(hwnd, WM_TRAY, flavor.name)),
@@ -480,11 +513,7 @@ pub fn start(flavor: Flavor, options: Options) -> windows::core::Result<Handle> 
     handle.with(|app| {
         app.update();
         app.open();
-        if app.updates.is_some() {
-            app.request_updates(false);
-            // SAFETY: a timer on the app window.
-            unsafe { SetCoalescableTimer(Some(hwnd), TIMER_DAILY, DAY_MS, None, DAY_TOLERANCE_MS) };
-        }
+        app.schedule_updates();
     });
     Ok(handle)
 }
@@ -728,6 +757,52 @@ mod tests {
     }
 
     #[test]
+    fn saved_opt_out_skips_launch_and_daily_checks() {
+        let flavor = Flavor {
+            identifier: "io.github.napolitain.template.test.automatic",
+            release: Some("9999.12.31"),
+            ..TEST
+        };
+        // Use the documented command before first launch. Neither a wrong
+        // registry type nor an invalid DWORD should turn on background checks.
+        let key = format!(r"HKCU\{}", flavor.settings_key());
+        for (kind, value) in [("REG_SZ", "1"), ("REG_DWORD", "2"), ("REG_DWORD", "0")] {
+            let result = std::process::Command::new("reg.exe")
+                .args(["add", &key, "/v", "AutomaticUpdates"])
+                .args(["/t", kind, "/d", value, "/f"])
+                .output();
+            assert!(result.is_ok_and(|output| output.status.success()));
+            assert!(!settings::load(flavor).automatic_updates());
+        }
+        let saved = settings::load(flavor);
+        let handle = started_as(flavor, Options::HIDDEN);
+        let updates = || handle.with(|app| app.updates).flatten();
+        assert_eq!(updates(), Some(Updates::new(saved)));
+        send(handle.window(), WM_TIMER, TIMER_DAILY, 0);
+        assert_eq!(updates(), Some(Updates::new(saved)));
+        // Simulate an in-flight manual request so enabling checks stays local.
+        handle.with(|app| {
+            let mut active = Updates::new(saved);
+            assert_eq!(active.request(true), Request::Check);
+            app.updates = Some(active);
+        });
+        for enabled in [true, false] {
+            handle.post_command(Command::ToggleAutomatic);
+            pump(&handle);
+            assert_eq!(
+                updates().map(|u| u.settings.automatic_updates()),
+                Some(enabled)
+            );
+            assert_eq!(settings::load(flavor).automatic_updates(), enabled);
+        }
+        let status = std::process::Command::new("reg.exe")
+            .args(["delete", &key, "/f"])
+            .output();
+        assert!(status.is_ok_and(|output| output.status.success()));
+        assert!(settings::load(flavor).automatic_updates());
+    }
+
+    #[test]
     fn system_notices_and_update_results_are_handled() {
         let handle = started(Options {
             tray: true,
@@ -739,7 +814,11 @@ mod tests {
         send(app, WM_TRAY, 0, 0x200);
         send(app, WM_TIMER, TIMER_DAILY, 0);
         pump(&handle);
-        handle.with(|app| app.updates = Some(Updates::Checking));
+        handle.with(|app| {
+            let mut active = Updates::default();
+            assert_eq!(active.request(false), Request::Check);
+            app.updates = Some(active);
+        });
         send(app, WM_UPDATED, Outcome::Current as usize, 0);
         let label = handle.with(|app| app.updates.map(Updates::label)).flatten();
         assert_eq!(label, Some("Up to Date · Check Again"));
@@ -773,6 +852,7 @@ mod tests {
             Event::Menu { x: -5, y: 1200 },
             Event::Updated(Outcome::Installed),
             Event::Command(Command::Quit),
+            Event::Command(Command::ToggleAutomatic),
             Event::Quit,
         ];
         for event in events.into_iter().chain(Change::ALL.map(Event::Change)) {

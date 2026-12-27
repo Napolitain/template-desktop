@@ -5,6 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 helper=$PWD/linux/kde/update-appimage
 tmp=$(mktemp -d)
+export XDG_CONFIG_HOME="$tmp/config"
 running=
 cleanup() {
     if [[ -n $running ]]; then kill "$running" 2>/dev/null || :; wait "$running" 2>/dev/null || :; fi
@@ -185,6 +186,12 @@ RCC
     export QT_PLUGIN_PATH="$appdir/plugins" QT_QPA_PLATFORM_PLUGIN_PATH="$appdir/platforms"
     export ARGV0="$image" OWD="$tmp"
     unset APP_ORIGINAL_QT_QPA_PLATFORM_PLUGIN_PATH
+    config="$XDG_CONFIG_HOME/io.github.napolitain.template/settings.conf"
+    mkdir -p "$(dirname "$config")"
+    printf '[General]\nAutomaticUpdates=false\n' >"$config"
+    APP_TEST_LOCATION="$APP_TEST_RELEASES/tag/v$old" APPDIR="$appdir" APPIMAGE="$image" "$exe" "$tmp/test.rcc" opt-out
+    grep -Fxq 'AutomaticUpdates=true' "$config"
+    rm "$config" # The next launch exercises the default.
     APP_TEST_BLOCKING="$tmp/in-flight" APPDIR="$appdir" APPIMAGE="$image" "$exe" "$tmp/test.rcc" cancel
     cmp "$tmp/$old" "$image"
     [[ -z $(find "$tmp/Applications" -name '.app-update.*' -print -quit) ]] || fail 'Private stage left after cancellation'

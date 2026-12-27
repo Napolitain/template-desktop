@@ -95,6 +95,14 @@
                                 "detail": "Runs in the installed app with the public key it was built with."
                             },
                             {
+                                "id": "preferences",
+                                "label": "User settings",
+                                "column": 2,
+                                "row": 3,
+                                "kind": "store",
+                                "detail": "The user’s app defaults, registry key or XDG file. The setting controls background requests and contains no credentials."
+                            },
+                            {
                                 "id": "app",
                                 "label": "Installed app",
                                 "column": 3,
@@ -117,7 +125,7 @@
                             {
                                 "id": "full",
                                 "label": "All flows",
-                                "include": ["build", "update", "local"]
+                                "include": ["build", "preferences", "update", "local"]
                             },
                             {
                                 "id": "build",
@@ -184,13 +192,29 @@
                                 ]
                             },
                             {
+                                "id": "preferences",
+                                "label": "User settings",
+                                "steps": [
+                                    {
+                                        "from": "local",
+                                        "to": "preferences",
+                                        "text": "A program with write access under this account can set AutomaticUpdates before launch. The user can change it later."
+                                    },
+                                    {
+                                        "from": "preferences",
+                                        "to": "app",
+                                        "text": "The app uses the preference to schedule checks. A manual check still requires a valid signature before installation."
+                                    }
+                                ]
+                            },
+                            {
                                 "id": "local",
                                 "label": "Other programs",
                                 "steps": [
                                     {
                                         "from": "local",
                                         "to": "app",
-                                        "text": "Programs of the same user can ask the app to show itself or quit. The app offers them nothing more."
+                                        "text": "Local messages from programs of the same user can ask the app to show itself or quit."
                                     }
                                 ]
                             }
@@ -211,6 +235,25 @@
                             </tr>
                         </thead>
                         <tbody>
+                            <tr>
+                                <td>Per-user update choice</td>
+                                <td>Unwanted background requests on managed computers</td>
+                                <td>
+                                    Read the preference before scheduling checks and check it again
+                                    when a timer fires. A request already in progress can finish.
+                                    Users can change this preference, so it cannot enforce an IT policy.
+                                </td>
+                                <td><a href="decisions.md">D-017</a></td>
+                            </tr>
+                            <tr>
+                                <td>Separate settings stores</td>
+                                <td>A Dev build changing release preferences</td>
+                                <td>
+                                    Use distinct app identifiers. Linux also preserves read-only
+                                    files and symlinks and reports a failed save.
+                                </td>
+                                <td><a href="decisions.md">D-016</a></td>
+                            </tr>
                             <tr>
                                 <td>Signed updates</td>
                                 <td>A replaced or altered release reaching users</td>

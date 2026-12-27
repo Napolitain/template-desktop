@@ -8,6 +8,8 @@ export CXX=/usr/bin/clang++
 export CARGO_TARGET_DIR="$PWD/target"
 
 # macos/tests/coverage sets APP_NATIVE_FLAGS to instrument the native sources.
+read -r -a flags <<< "${APP_NATIVE_FLAGS:-}"
+flags+=(-I "$CARGO_TARGET_DIR/cxxbridge" -I macos)
 mode=${1:-}
 sources=(macos/main.mm)
 name=Template
@@ -34,7 +36,7 @@ cp release/signers "$bundle/Contents/Resources/release-signers"
 compile() {
     local arch=$1 lib=$2 binary=$3
     "$CXX" -arch "$arch" -std=c++17 -fobjc-arc -Os -Wall -Wextra -Werror -Wl,-dead_strip -Wl,-x \
-        ${APP_NATIVE_FLAGS:-} -I "$CARGO_TARGET_DIR/cxxbridge" -I macos macos/{AppDelegate,ReleaseUpdater}.mm "${sources[@]}" \
+        "${flags[@]}" macos/{AppDelegate,ReleaseUpdater,Settings}.mm "${sources[@]}" \
         "$lib/libapp_bridge.a" -framework AppKit -framework CoreGraphics -o "$binary"
 }
 

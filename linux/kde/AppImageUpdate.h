@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app-bridge/src/lib.rs.h"
 #include <QObject>
 #include <QProcess>
 #include <QTimer>
@@ -15,6 +16,10 @@ public:
     [[nodiscard]] bool checking() const { return state == State::Checking; }
     [[nodiscard]] bool ready() const { return state == State::Installed; }
     [[nodiscard]] QString menuText() const;
+    [[nodiscard]] bool automatic() const {
+        return enabled() && settings->automatic_updates();
+    }
+    [[nodiscard]] bool setAutomatic(bool value);
 
     // Subprocesses outside the mounted image need the host Qt environment.
     static QProcessEnvironment hostEnvironment();
@@ -36,6 +41,9 @@ private:
         Installed
     };
     void setState(State value);
+    void scheduleChecks();
+    void requestCheck(bool manual);
+    rust::Box<core::Settings> settings = core::default_settings();
     QString image, initialIdentity;
     State state = State::Idle;
     QProcess worker;

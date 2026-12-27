@@ -6,7 +6,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 add_compile_options(-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Werror)
 
-find_package(Qt6 6.7 REQUIRED COMPONENTS Widgets DBus)
+find_package(Qt6 6.7 REQUIRED COMPONENTS Core Widgets DBus)
 find_package(KF6StatusNotifierItem 6.14 REQUIRED)
 
 # Both native C++ adapters consume the same generated interface. Let Cargo
@@ -19,12 +19,19 @@ add_custom_target(core
     BYPRODUCTS "${bridge}"
     VERBATIM)
 
-add_library(app-plasma STATIC kde/App.cpp kde/AppImageUpdate.cpp kde/Instance.cpp kde/MainWindow.cpp kde/Session.cpp)
+add_library(app-settings STATIC Settings.cpp)
+target_include_directories(app-settings PUBLIC "${PROJECT_SOURCE_DIR}")
+
+add_library(app-updater STATIC kde/AppImageUpdate.cpp)
+set_target_properties(app-updater PROPERTIES AUTOMOC ON)
+add_dependencies(app-updater core)
+target_include_directories(app-updater PUBLIC kde "${cargo_target}/cxxbridge")
+target_link_libraries(app-updater PUBLIC Qt6::Core PRIVATE app-settings "${bridge}" ${CMAKE_DL_LIBS})
+
+add_library(app-plasma STATIC kde/App.cpp kde/Instance.cpp kde/MainWindow.cpp kde/Session.cpp)
 set_target_properties(app-plasma PROPERTIES AUTOMOC ON)
 add_dependencies(app-plasma core)
-target_include_directories(app-plasma PUBLIC kde "${cargo_target}/cxxbridge")
-target_link_libraries(app-plasma PUBLIC Qt6::Widgets Qt6::DBus KF6::StatusNotifierItem
-    PRIVATE "${bridge}" ${CMAKE_DL_LIBS})
+target_link_libraries(app-plasma PUBLIC app-updater Qt6::Widgets Qt6::DBus KF6::StatusNotifierItem)
 
 function(app_executable target version)
     add_executable(${target} kde/main.cpp kde/resources.qrc)
@@ -74,9 +81,12 @@ if(BUILD_TESTING)
         set(counterpart template-kde-dev)
     endif()
     set_target_properties(${counterpart} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/test-programs")
+    add_executable(settings-test tests/settings.cpp)
+    target_link_libraries(settings-test PRIVATE app-settings)
+    add_test(NAME settings COMMAND settings-test)
     if(CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
         add_executable(appimage-update-test tests/appimage-update.cpp)
-        target_link_libraries(appimage-update-test PRIVATE app-plasma)
+        target_link_libraries(appimage-update-test PRIVATE app-updater)
         add_test(NAME appimage-update COMMAND bash "${PROJECT_SOURCE_DIR}/tests/appimage-update"
             "$<TARGET_FILE:appimage-update-test>" "$<TARGET_FILE:Qt6::rcc>")
     endif()

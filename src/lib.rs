@@ -5,6 +5,8 @@
 //! what happened and when, shows [`Timer::status`], and calls again after
 //! [`Timer::next_change`]. Replace the timer with your app's own logic.
 
+pub mod settings;
+
 const MINUTE: u64 = 60_000;
 
 /// Counts time while it is running and someone is present.

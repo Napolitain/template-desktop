@@ -5,5 +5,5 @@ enum class UpdateResult { Current, Installed, Busy, Failed };
 UpdateResult InstallLatestRelease(NSURL *bundle);
 
 @interface ReleaseUpdater : NSObject
-- (instancetype)initWithMenu:(NSMenu *)menu;
+- (instancetype)initWithMenu:(NSMenu *)menu defaults:(NSUserDefaults *)defaults;
 @end

@@ -19,7 +19,7 @@
                 <p>
                     One Rust core decides what the app does. A native app on each platform shows it,
                     using that platform’s own toolkit. The sample is a small timer that counts only
-                    while someone is present; replace it with your app.
+                    while someone is present. Replace it with your app.
                 </p>
                 <p>
                     Reasons for design choices belong in <a href="decisions.md">decisions.md</a>.
@@ -29,7 +29,7 @@
             <section class="diagram" aria-labelledby="system">
                 <h2 id="system">System</h2>
                 <p>
-                    What runs on each platform. The core is told what happened and when; it answers
+                    What runs on each platform. The core receives events and times. It answers
                     with text and the time of the next change.
                 </p>
                 <script type="application/json">
@@ -81,7 +81,7 @@
                                 "column": 4,
                                 "row": 2,
                                 "kind": "code",
-                                "detail": "src/lib.rs: the timer, its rules and its text. It has no dependencies and never reads a clock."
+                                "detail": "src/: the timer, settings defaults and update rules. It never reads a clock or the user’s preferences."
                             },
                             {
                                 "id": "os",
@@ -236,9 +236,155 @@
                     }
                 </script>
             </section>
+            <section class="diagram" aria-labelledby="preferences">
+                <h2 id="preferences">Settings</h2>
+                <p>
+                    How a saved choice controls background checks. See
+                    <a href="decisions.md">D-016 and D-017</a>.
+                </p>
+                <script type="application/json">
+                    {
+                        "nodes": [
+                            {
+                                "id": "user",
+                                "label": "User",
+                                "column": 1,
+                                "row": 1,
+                                "kind": "actor",
+                                "detail": "Chooses Automatic updates or Check for Updates from the native menu."
+                            },
+                            {
+                                "id": "adapter",
+                                "label": "Native adapter",
+                                "column": 2,
+                                "row": 1,
+                                "kind": "code",
+                                "detail": "Reads and saves the preference. The app identifier selects a separate store for each project and its Dev build."
+                            },
+                            {
+                                "id": "store",
+                                "label": "User settings",
+                                "column": 1,
+                                "row": 2,
+                                "kind": "store",
+                                "detail": "NSUserDefaults on macOS, HKCU on Windows or an XDG settings.conf file on Linux. The Linux store uses no Qt or KDE APIs."
+                            },
+                            {
+                                "id": "rules",
+                                "label": "Rust settings",
+                                "column": 2,
+                                "row": 2,
+                                "kind": "gate",
+                                "detail": "src/settings.rs supplies the default, menu text and check rules. The CXX bridge passes requests from macOS and Linux."
+                            },
+                            {
+                                "id": "updater",
+                                "label": "Release updater",
+                                "column": 3,
+                                "row": 2,
+                                "kind": "code",
+                                "detail": "Only macOS and Windows releases and the KDE AppImage offer an updater. A running check can finish after the user opts out."
+                            }
+                        ],
+                        "flows": [
+                            {
+                                "id": "startup",
+                                "label": "First launch",
+                                "steps": [
+                                    {
+                                        "from": "store",
+                                        "to": "adapter",
+                                        "text": "The adapter reads the preference before scheduling any request. A missing setting leaves the default on."
+                                    },
+                                    {
+                                        "from": "adapter",
+                                        "to": "rules",
+                                        "text": "The adapter applies any saved value to the shared settings."
+                                    },
+                                    {
+                                        "from": "rules",
+                                        "to": "updater",
+                                        "text": "When enabled, start a check now and schedule one per day."
+                                    }
+                                ]
+                            },
+                            {
+                                "id": "disable",
+                                "label": "Turn off",
+                                "steps": [
+                                    {
+                                        "from": "user",
+                                        "to": "adapter",
+                                        "text": "The user unchecks Automatic updates."
+                                    },
+                                    {
+                                        "from": "adapter",
+                                        "to": "store",
+                                        "text": "The adapter writes the choice for the current user."
+                                    },
+                                    {
+                                        "from": "adapter",
+                                        "to": "rules",
+                                        "text": "After a successful save, update the checkmark and cancel the daily timer."
+                                    },
+                                    {
+                                        "from": "rules",
+                                        "to": "updater",
+                                        "text": "A queued automatic check sees the new setting and stops before making a request.",
+                                        "blocked": true
+                                    }
+                                ]
+                            },
+                            {
+                                "id": "manual",
+                                "label": "Manual check",
+                                "steps": [
+                                    {
+                                        "from": "user",
+                                        "to": "adapter",
+                                        "text": "The user chooses Check for Updates with automatic checks off."
+                                    },
+                                    {
+                                        "from": "adapter",
+                                        "to": "rules",
+                                        "text": "The adapter marks this request as manual."
+                                    },
+                                    {
+                                        "from": "rules",
+                                        "to": "updater",
+                                        "text": "Allow the check without turning the daily timer back on. Signature verification still applies."
+                                    }
+                                ]
+                            },
+                            {
+                                "id": "readonly",
+                                "label": "Failed write",
+                                "steps": [
+                                    {
+                                        "from": "user",
+                                        "to": "adapter",
+                                        "text": "The user tries to change a setting from the tray."
+                                    },
+                                    {
+                                        "from": "adapter",
+                                        "to": "store",
+                                        "text": "The Linux store detects a managed symlink or a read-only file and leaves it intact."
+                                    },
+                                    {
+                                        "from": "store",
+                                        "to": "adapter",
+                                        "text": "The menu shows the error and keeps the previous checkmark and schedule.",
+                                        "blocked": true
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                </script>
+            </section>
             <section class="diagram" aria-labelledby="update">
                 <h2 id="update">Updates</h2>
-                <p>How an installed release replaces itself (<a href="decisions.md">D-015</a>).</p>
+                <p>How automatic and manual checks install a signed release (<a href="decisions.md">D-015</a>).</p>
                 <script type="application/json">
                     {
                         "nodes": [
@@ -256,7 +402,7 @@
                                 "column": 2,
                                 "row": 1,
                                 "kind": "code",
-                                "detail": "A release build. It checks at launch, once a day and from the menu."
+                                "detail": "A self-updating release checks at launch and daily when enabled. Manual checks use the same signed update path."
                             },
                             {
                                 "id": "verify",
@@ -689,7 +835,7 @@
                         <tbody>
                             <tr>
                                 <td><code>src/</code></td>
-                                <td>The shared core. Behavior belongs here.</td>
+                                <td>The timer and the shared settings in <code>settings.rs</code>.</td>
                             </tr>
                             <tr>
                                 <td><code>bridge/</code></td>

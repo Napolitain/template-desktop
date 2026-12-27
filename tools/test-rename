@@ -17,6 +17,13 @@ if grep -rnE 'Template|napolitain|template-(kde|desktop)' --exclude='*.md' --exc
     exit 1
 fi
 [[ -x release/plan && -x linux/build && -x macos/build ]]
+# Each store follows the identifier, including the independent Dev domain.
+for identifier in com.example.notes com.example.notes.dev; do
+    grep -Fq "\"$identifier\"" linux/Settings.cpp
+    grep -Fq "\"$identifier\"" windows/src/flavor.rs
+done
+grep -Fxq 'identifier=com.example.notes' macos/build
+grep -Fq 'identifier+=.dev' macos/build
 if tools/rename Other com.example.other example/other 2>/dev/null; then echo 'Renamed twice' >&2; exit 1; fi
 echo 'Rename checks passed.'
 if (( $# )); then "$@"; fi

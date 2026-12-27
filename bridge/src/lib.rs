@@ -1,5 +1,40 @@
 //! Entry points for the C++ and Objective-C++ adapters. CXX owns the
 //! cross-language calling convention. Keep this file free of behavior.
+use app_core::settings;
+
+#[derive(Default)]
+struct Settings(settings::Settings);
+
+impl Settings {
+    const fn automatic_updates(&self) -> bool {
+        self.0.automatic_updates()
+    }
+
+    const fn set_automatic_updates(&mut self, enabled: bool) {
+        self.0.set_automatic_updates(enabled);
+    }
+
+    const fn allows_check(&self, manual: bool) -> bool {
+        self.0.allows_check(manual)
+    }
+}
+
+fn default_settings() -> Box<Settings> {
+    Box::default()
+}
+
+fn automatic_updates_key() -> String {
+    settings::AUTOMATIC_UPDATES.into()
+}
+
+fn automatic_updates_label() -> String {
+    settings::AUTOMATIC_UPDATES_LABEL.into()
+}
+
+fn save_failed_label() -> String {
+    settings::SAVE_FAILED.into()
+}
+
 struct Timer(app_core::Timer);
 
 fn new_timer() -> Box<Timer> {
@@ -34,6 +69,15 @@ impl Timer {
 #[cxx::bridge(namespace = "core")]
 mod ffi {
     extern "Rust" {
+        type Settings;
+        fn default_settings() -> Box<Settings>;
+        fn automatic_updates(self: &Settings) -> bool;
+        fn set_automatic_updates(self: &mut Settings, enabled: bool);
+        fn allows_check(self: &Settings, manual: bool) -> bool;
+        fn automatic_updates_key() -> String;
+        fn automatic_updates_label() -> String;
+        fn save_failed_label() -> String;
+
         type Timer;
         fn new_timer() -> Box<Timer>;
         fn toggle(self: &mut Timer, now: u64);

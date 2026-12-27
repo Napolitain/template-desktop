@@ -4,15 +4,61 @@
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{
+    ERROR_FILE_NOT_FOUND, ERROR_INVALID_DATA, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS, HWND, LPARAM,
+    WIN32_ERROR, WPARAM,
+};
 use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+use windows::Win32::System::Registry::{
+    HKEY_CURRENT_USER, REG_DWORD, RRF_RT_REG_DWORD, RegGetValueW, RegSetKeyValueW,
+};
 use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime;
 use windows::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, PostMessageW};
-use windows::core::{Owned, PWSTR};
+use windows::core::{HSTRING, Owned, PWSTR};
+
+/// Read a per-user DWORD, distinguishing an absent value from a failed read.
+pub fn user_dword(key: &str, name: &str) -> Result<Option<u32>, WIN32_ERROR> {
+    let mut value = 0u32;
+    let mut bytes = 4u32;
+    // SAFETY: `value` is a writable DWORD of `bytes` bytes.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(key),
+            &HSTRING::from(name),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&raw mut value).cast()),
+            Some(&raw mut bytes),
+        )
+    };
+    match status {
+        ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => Ok(None),
+        ERROR_SUCCESS if bytes == 4 => Ok(Some(value)),
+        ERROR_SUCCESS => Err(ERROR_INVALID_DATA),
+        error => Err(error),
+    }
+}
+
+/// Write a per-user DWORD, creating the application key on the first change.
+pub fn set_user_dword(key: &str, name: &str, value: u32) -> bool {
+    // SAFETY: Windows copies all four bytes of the live DWORD during the call.
+    let status = unsafe {
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(key),
+            &HSTRING::from(name),
+            REG_DWORD.0,
+            Some((&raw const value).cast()),
+            4,
+        )
+    };
+    status == ERROR_SUCCESS
+}
 
 /// Milliseconds of unbiased interrupt time. Like the macOS uptime clock, it
 /// is monotonic and stops while the system sleeps.

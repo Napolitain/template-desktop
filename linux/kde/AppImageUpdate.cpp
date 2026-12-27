@@ -1,4 +1,5 @@
 #include "AppImageUpdate.h"
+#include "Settings.h"
 #include <QCoreApplication>
 #include <QDate>
 #include <QDir>
@@ -11,6 +12,10 @@
 namespace kde {
 namespace {
 const auto day = std::chrono::hours(24);
+
+std::string automaticKey() {
+    return static_cast<std::string>(core::automatic_updates_key());
+}
 
 QByteArray resource(const QString &path) {
     QFile file(path);
@@ -79,9 +84,30 @@ AppImageUpdate::AppImageUpdate(QObject *parent)
                     setState(State::Failed);
                 }
             });
-    connect(&daily, &QTimer::timeout, this, &AppImageUpdate::check);
-    daily.start(std::chrono::duration_cast<std::chrono::milliseconds>(day));
-    QTimer::singleShot(0, this, &AppImageUpdate::check);
+    const app::SettingsStore store(false);
+    if (const auto saved = store.readBool(automaticKey())) {
+        settings->set_automatic_updates(*saved);
+    }
+    connect(&daily, &QTimer::timeout, this, [this] { requestCheck(false); });
+    scheduleChecks();
+}
+
+bool AppImageUpdate::setAutomatic(bool value) {
+    if (!enabled() ||
+        !app::SettingsStore(false).writeBool(automaticKey(), value)) {
+        return false;
+    }
+    settings->set_automatic_updates(value);
+    scheduleChecks();
+    return true;
+}
+
+void AppImageUpdate::scheduleChecks() {
+    daily.stop();
+    if (automatic() && !ready()) {
+        daily.start(std::chrono::duration_cast<std::chrono::milliseconds>(day));
+        QTimer::singleShot(0, this, [this] { requestCheck(false); });
+    }
 }
 
 AppImageUpdate::~AppImageUpdate() {
@@ -138,8 +164,11 @@ void AppImageUpdate::setState(State value) {
     emit changed();
 }
 
-void AppImageUpdate::check() {
-    if (!enabled() || checking() || ready()) {
+void AppImageUpdate::check() { requestCheck(true); }
+
+void AppImageUpdate::requestCheck(bool manual) {
+    if (!enabled() || !settings->allows_check(manual) || checking() ||
+        ready()) {
         return;
     }
     const auto helper = resource(":/app/update-appimage");

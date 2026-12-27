@@ -1,5 +1,7 @@
 #import "ReleaseUpdater.h"
+#import "Settings.h"
 #include <fcntl.h>
+#include <optional>
 #include <stdio.h>
 #include <unistd.h>
 
@@ -55,30 +57,67 @@ UpdateResult InstallLatestRelease(NSURL *bundle) {
 }
 
 @implementation ReleaseUpdater {
-    NSMenuItem *_item;
+    NSUserDefaults *_defaults;
+    std::optional<rust::Box<core::Settings>> _settings;
+    NSMenuItem *_item, *_automatic, *_saveError;
     NSTimer *_daily;
     BOOL _checking, _installed;
 }
 
-- (instancetype)initWithMenu:(NSMenu *)menu {
+- (instancetype)initWithMenu:(NSMenu *)menu
+                    defaults:(NSUserDefaults *)defaults {
     if ((self = [super init])) {
+        _defaults = defaults;
+        _settings.emplace(LoadSettings(defaults));
+        _automatic =
+            [menu addItemWithTitle:text(core::automatic_updates_label())
+                            action:@selector(toggleAutomatic:)
+                     keyEquivalent:@""];
+        _automatic.target = self;
+        _saveError = [menu addItemWithTitle:text(core::save_failed_label())
+                                     action:nil
+                              keyEquivalent:@""];
+        _saveError.enabled = NO;
+        _saveError.hidden = YES;
         _item = [menu addItemWithTitle:@"Check for Updates…"
                                 action:@selector(check:)
                          keyEquivalent:@""];
         _item.target = self;
-        __weak ReleaseUpdater *weakSelf = self;
-        _daily = [NSTimer scheduledTimerWithTimeInterval:24 * 60 * 60
-                                                 repeats:YES
-                                                   block:^(NSTimer *) {
-                                                     [weakSelf check:nil];
-                                                   }];
-        _daily.tolerance = 300;
-        [self check:nil];
+        [self scheduleChecks];
     }
     return self;
 }
 
+- (void)toggleAutomatic:(id)sender {
+    bool enabled = !(*_settings)->automatic_updates();
+    bool saved = SaveAutomaticUpdates(_defaults, enabled);
+    _saveError.hidden = saved;
+    if (saved) {
+        (*_settings)->set_automatic_updates(enabled);
+        [self scheduleChecks];
+    }
+}
+
+- (void)scheduleChecks {
+    [_daily invalidate];
+    _daily = nil;
+    bool enabled = (*_settings)->automatic_updates();
+    _automatic.state = enabled ? NSControlStateValueOn : NSControlStateValueOff;
+    if (!enabled || _installed)
+        return;
+    __weak ReleaseUpdater *weakSelf = self;
+    _daily = [NSTimer scheduledTimerWithTimeInterval:24 * 60 * 60
+                                             repeats:YES
+                                               block:^(NSTimer *) {
+                                                 [weakSelf check:nil];
+                                               }];
+    _daily.tolerance = 300;
+    [self check:nil];
+}
+
 - (void)check:(id)sender {
+    if (!(*_settings)->allows_check(sender != nil))
+        return;
     if (_checking)
         return;
     if (_installed) {
@@ -98,6 +137,8 @@ UpdateResult InstallLatestRelease(NSURL *bundle) {
         self->_installed = result == UpdateResult::Installed;
         switch (result) {
         case UpdateResult::Installed:
+            [self->_daily invalidate];
+            self->_daily = nil;
             self->_item.title = @"Restart to Finish Update";
             break;
         case UpdateResult::Current:

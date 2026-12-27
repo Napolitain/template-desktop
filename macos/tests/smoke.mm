@@ -114,41 +114,96 @@ static NSView *find(NSView *root, Class type) {
 }
 @end
 
+@interface ReleaseUpdater (Tested)
+- (void)check:(id)sender;
+@end
+
 // Drives the updater through its menu item. macos/tests/release-update supplies
 // a disposable bundle and a download that fails once.
 @interface UpdateApp : NSObject <NSApplicationDelegate>
 @end
 @implementation UpdateApp {
     NSMenu *_menu;
+    NSMenuItem *_check, *_toggle;
+    NSUserDefaults *_defaults;
     ReleaseUpdater *_updater;
 }
 - (void)after:(NSString *)pending
        expect:(NSString *)title
          then:(dispatch_block_t)next {
-    if ([_menu.itemArray.firstObject.title isEqual:pending]) {
+    if ([_check.title isEqual:pending]) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 20),
                        dispatch_get_main_queue(), ^{
                          [self after:pending expect:title then:next];
                        });
         return;
     }
-    require([_menu.itemArray.firstObject.title isEqual:title],
+    require([_check.title isEqual:title],
             [NSString stringWithFormat:@"the menu offers “%@”, not “%@”",
-                                       _menu.itemArray.firstObject.title,
-                                       title]);
+                                       _check.title, title]);
     next();
 }
+- (void)click:(NSMenuItem *)item {
+    [_menu performActionForItemAtIndex:[_menu indexOfItem:item]];
+}
+
+- (void)testOptOut {
+    NSString *checking = @"Checking for Updates…";
+    require(_toggle.state == NSControlStateValueOff && _check.enabled &&
+                [_check.title isEqual:@"Check for Updates…"],
+            @"no startup check when opted out");
+    [_updater check:nil];
+    require(_check.enabled, @"disabled daily callback");
+    [self click:_check];
+    require(!_check.enabled, @"manual check started");
+    [self after:checking
+         expect:@"Up to Date · Check Again"
+           then:^{
+             [self click:self->_toggle];
+             require(self->_toggle.state == NSControlStateValueOn &&
+                         [self->_defaults boolForKey:@"AutomaticUpdates"] &&
+                         !self->_check.enabled,
+                     @"opting back in persists and starts a check");
+             [self
+                  after:checking
+                 expect:@"Up to Date · Check Again"
+                   then:^{
+                     [self click:self->_toggle];
+                     [self->_updater check:nil];
+                     require(self->_toggle.state == NSControlStateValueOff &&
+                                 ![self->_defaults
+                                     boolForKey:@"AutomaticUpdates"] &&
+                                 self->_check.enabled,
+                             @"late callback after opt-out");
+                     puts("PASS: saved opt-out, manual check and re-enabling.");
+                     [NSApp terminate:nil];
+                   }];
+           }];
+}
+
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     NSString *checking = @"Checking for Updates…";
     _menu = [NSMenu new];
     _menu.autoenablesItems = NO;
-    _updater = [[ReleaseUpdater alloc] initWithMenu:_menu];
-    require([_menu.itemArray.firstObject.title isEqual:checking],
-            @"launch checks for updates");
+    auto env = NSProcessInfo.processInfo.environment;
+    NSString *suite = env[@"APP_TEST_PREFERENCES"];
+    require(suite.length > 0, @"private preferences domain");
+    _defaults = [[NSUserDefaults alloc] initWithSuiteName:suite];
+    _updater = [[ReleaseUpdater alloc] initWithMenu:_menu defaults:_defaults];
+    _toggle = [_menu itemWithTitle:@"Automatic updates"];
+    _check = _menu.itemArray.lastObject;
+    require(_toggle != nil && _check != nil, @"release update controls");
+    if ([env[@"APP_TEST_UPDATER"] isEqual:@"opt-out"]) {
+        [self testOptOut];
+        return;
+    }
+    require(_toggle.state == NSControlStateValueOn,
+            @"updates enabled by default");
+    require([_check.title isEqual:checking], @"launch checks for updates");
     [self after:checking
          expect:@"Update Unavailable · Retry"
            then:^{
-             [self->_menu performActionForItemAtIndex:0];
+             [self click:self->_check];
              [self after:checking
                   expect:@"Restart to Finish Update"
                     then:^{
@@ -156,7 +211,7 @@ static NSView *find(NSView *root, Class type) {
                            "the menu.");
                       fflush(stdout);
                       // Opens the new version and quits this one.
-                      [self->_menu performActionForItemAtIndex:0];
+                      [self click:self->_check];
                     }];
            }];
 }

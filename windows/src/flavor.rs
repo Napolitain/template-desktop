@@ -32,6 +32,12 @@ impl Flavor {
         }
     }
 
+    /// Per-user settings under HKCU, isolated by the build identifier.
+    #[must_use]
+    pub fn settings_key(self) -> String {
+        format!(r"Software\{}", self.identifier)
+    }
+
     /// The identity compiled into this binary. The release workflow sets
     /// `APP_RELEASE_VERSION`; every other build is a development build.
     #[must_use]
@@ -56,6 +62,14 @@ mod tests {
         let development = Flavor::DEVELOPMENT;
         assert!(development.release.is_none());
         assert_ne!(development.identifier, RELEASE_IDENTIFIER);
+        assert_eq!(
+            release.settings_key(),
+            r"Software\io.github.napolitain.template"
+        );
+        assert_eq!(
+            development.settings_key(),
+            r"Software\io.github.napolitain.template.dev"
+        );
     }
 
     #[test]

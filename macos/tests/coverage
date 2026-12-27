@@ -18,7 +18,7 @@ arch=$(uname -m)
 args=(target/TemplateSmoke.app/Contents/MacOS/Template
     -object 'target/Template Dev.app/Contents/MacOS/Template' -object target/Template.app/Contents/MacOS/Template
     -arch "$arch" -arch "$arch" -arch "$arch" -instr-profile="$raw/coverage.profdata"
-    macos/AppDelegate.mm macos/ReleaseUpdater.mm macos/main.mm macos/development/Session.mm)
+    macos/AppDelegate.mm macos/ReleaseUpdater.mm macos/Settings.mm macos/main.mm macos/development/Session.mm)
 xcrun llvm-cov report "${args[@]}"
 xcrun llvm-cov export -summary-only "${args[@]}" > "$raw/coverage.json"
 percent=$(/usr/bin/plutil -extract data.0.totals.lines.percent raw "$raw/coverage.json")

@@ -18,6 +18,8 @@ pub mod instance;
 #[cfg(windows)]
 mod session;
 #[cfg(windows)]
+mod settings;
+#[cfg(windows)]
 mod tray;
 #[cfg(windows)]
 pub mod update;
