@@ -108,7 +108,15 @@
                                 "column": 3,
                                 "row": 3,
                                 "kind": "code",
-                                "detail": "Runs with the user’s rights and has no network service."
+                                "detail": "The app runs under the user account. KDE applies the supported Linux restrictions at startup."
+                            },
+                            {
+                                "id": "linux",
+                                "label": "Linux kernel",
+                                "column": 2,
+                                "row": 2,
+                                "kind": "gate",
+                                "detail": "The kernel enforces the installed restrictions on covered threads and their descendants."
                             }
                         ],
                         "groups": [
@@ -125,7 +133,7 @@
                             {
                                 "id": "full",
                                 "label": "All flows",
-                                "include": ["build", "preferences", "update", "local"]
+                                "include": ["build", "preferences", "update", "local", "linux"]
                             },
                             {
                                 "id": "build",
@@ -215,6 +223,28 @@
                                         "from": "local",
                                         "to": "app",
                                         "text": "Local messages from programs of the same user can ask the app to show itself or quit."
+                                    }
+                                ]
+                            },
+                            {
+                                "id": "linux",
+                                "label": "Linux permissions",
+                                "steps": [
+                                    {
+                                        "from": "app",
+                                        "to": "linux",
+                                        "text": "KDE asks Landlock to deny TCP binding. An optional filter limits process inspection and kernel instrumentation."
+                                    },
+                                    {
+                                        "from": "linux",
+                                        "to": "app",
+                                        "text": "Startup continues with the available layers. Opt-in diagnostics report the result of each request."
+                                    },
+                                    {
+                                        "from": "app",
+                                        "to": "linux",
+                                        "text": "With Landlock active, binding a TCP port fails. The signed updater can still make outgoing connections.",
+                                        "blocked": true
                                     }
                                 ]
                             }
@@ -325,6 +355,38 @@
                         </tbody>
                     </table>
                 </div>
+                <h2 id="permissions">Application permissions</h2>
+                <p>
+                    <a href="decisions.md">D-018 through D-021</a> make permissions part of
+                    application design. The application requests Landlock by default. Seccomp is
+                    opt-in. Edit <code>linux/Permissions.cpp</code> or remove the startup call.
+                    Installed restrictions cannot be undone by this process.
+                </p>
+                <p>
+                    KDE asks Landlock to deny TCP binding on ABI 4 or newer. The optional
+                    libseccomp filter denies ptrace, bpf, perf_event_open, process_vm_readv,
+                    process_vm_writev and pidfd_getfd. Other system calls remain allowed by the
+                    filter.
+                </p>
+                <p>
+                    The timer keeps ordinary file access, D-Bus, Wayland, outgoing network access
+                    and child processes for settings, desktop integration and signed updates.
+                    These permissions also remain available to dependencies. macOS and Windows
+                    have no corresponding policy here.
+                </p>
+                <p>
+                    These limits apply only after setup. A compromised dependency can still use
+                    in-process data, open descriptors and remaining permissions. Build scripts and
+                    earlier initialization are outside this protection. The policy covers the
+                    calling thread and its future children. Apply it before starting workers.
+                </p>
+                <p>
+                    Setup checks the Landlock ABI and requests no_new_privs. If a layer fails,
+                    startup continues with any protections already installed. Set
+                    <code>TEMPLATE_SECURITY_DIAGNOSTICS=1</code> for a report on stderr. For each
+                    layer, 1 means installed, 0 means unrequested and a negative value indicates
+                    failure or missing support.
+                </p>
                 <h2>Known gaps</h2>
                 <div class="table">
                     <table>

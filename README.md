@@ -54,6 +54,37 @@ These build **Template Dev**, which has its own identity and never updates itsel
 asks a running release to step aside, and the release comes back when Dev ends. Without
 the option, the scripts only build.
 
+## Linux permissions
+
+Before Qt starts, KDE asks Landlock to deny TCP binding on ABI 4 or later. It
+retains file access, D-Bus, Wayland, outgoing connections and subprocesses for
+settings, desktop integration and signed updates. The shared core, macOS and
+Windows are unchanged.
+
+Edit [the policy](linux/Permissions.cpp) or remove the call in
+[main](linux/kde/main.cpp). Linux builds need kernel headers with Landlock
+support. The optional seccomp filter limits process inspection and kernel
+instrumentation.
+
+Missing kernel support leaves the program running. Set
+`TEMPLATE_SECURITY_DIAGNOSTICS=1` for status on stderr. Review
+[remaining access](docs/security.html#permissions) and update the permission tests
+as features change.
+
+```sh
+linux/build
+TEMPLATE_SECURITY_DIAGNOSTICS=1 target/linux/template-kde-dev --version
+```
+
+Opting in to seccomp requires the system libseccomp development files
+(`libseccomp-dev` on Ubuntu) and the library at runtime.
+
+```sh
+# Optional seccomp build
+cmake -S linux -B target/seccomp -DCMAKE_BUILD_TYPE=Release -DAPP_SECCOMP=ON
+cmake --build target/seccomp --target template-kde-dev
+```
+
 ## Checks
 
 ```sh

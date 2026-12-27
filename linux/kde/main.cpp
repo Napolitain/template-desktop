@@ -1,5 +1,6 @@
 #include "App.h"
 #include "Instance.h"
+#include "Permissions.h"
 #ifdef APP_APPIMAGE
 #include "AppImageUpdate.h"
 #include <QFileInfo>
@@ -83,6 +84,7 @@ int runAppImage() {
 } // namespace
 
 int main(int argc, char **argv) {
+    security::restrict_process();
     QCoreApplication::setApplicationName(name);
     QCoreApplication::setApplicationVersion(version);
     const std::span arguments(argv, static_cast<std::size_t>(argc));

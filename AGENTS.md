@@ -44,6 +44,23 @@ of abstraction they want.
   The user runs `release/new-key` and keeps the backup.
 - Keep `unsafe` in `windows/` inside modules that already allow it, with a `SAFETY` comment.
 
+## Application Security Policy
+
+Design applications and CLIs to give up unnecessary permissions by default.
+Review which files, network connections, devices and subprocesses each feature
+and dependency needs. Keep restrictions easy to extend, change or remove.
+Apply them inside the executable as early as practical, before starting workers.
+Importing a library must never restrict its caller.
+
+For native Linux applications, enable Landlock by default and keep seccomp
+opt-in. Prefer the project's language, direct Landlock syscalls and libseccomp
+for filters. In Rust, use the Landlock maintainers' safe crate and check its ABI
+support. Keep working protections if a layer is unavailable. Report status only
+through opt-in diagnostics. Test allowed and denied operations and document
+remaining access in `docs/security.html`. Restrictions limit the damage a
+compromised dependency can do after setup. It can still access data and
+permissions shared with the host process.
+
 ## Project Records Policy
 
 The project's records live in `docs/`. Read them before planning a change and

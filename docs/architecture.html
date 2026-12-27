@@ -25,6 +25,12 @@
                     Reasons for design choices belong in <a href="decisions.md">decisions.md</a>.
                     Trust boundaries are in <a href="security.html">security.html</a>.
                 </p>
+                <p>
+                    The <a href="security.html#permissions">Linux policy</a> lives in this
+                    checkout (<a href="decisions.md">D-018 through D-021</a>). The KDE executable
+                    calls security::restrict_process before Qt initialization, including in the
+                    packaged AppImage.
+                </p>
             </div>
             <section class="diagram" aria-labelledby="system">
                 <h2 id="system">System</h2>
@@ -57,7 +63,7 @@
                                 "column": 2,
                                 "row": 2,
                                 "kind": "code",
-                                "detail": "linux/kde/: C++ and Qt 6. A Plasma tray icon and one window on Wayland."
+                                "detail": "The KDE executable calls security::restrict_process before Qt initialization, including in the packaged AppImage."
                             },
                             {
                                 "id": "win",
@@ -90,6 +96,14 @@
                                 "row": 2,
                                 "kind": "external",
                                 "detail": "Clock, screen lock, sleep and session notifications."
+                            },
+                            {
+                                "id": "policy",
+                                "label": "Linux permissions",
+                                "column": 3,
+                                "row": 3,
+                                "kind": "gate",
+                                "detail": "linux/Permissions.cpp defines the startup policy. Landlock is the default layer and seccomp is optional."
                             }
                         ],
                         "groups": [
@@ -151,7 +165,17 @@
                                     {
                                         "from": "user",
                                         "to": "kde",
-                                        "text": "Presses Start in the window or the tray menu."
+                                        "text": "Opens the Plasma app."
+                                    },
+                                    {
+                                        "from": "kde",
+                                        "to": "policy",
+                                        "text": "The executable requests a TCP bind restriction before Qt starts."
+                                    },
+                                    {
+                                        "from": "policy",
+                                        "to": "kde",
+                                        "text": "Startup continues with available protections. The user presses Start in the window or tray menu."
                                     },
                                     {
                                         "from": "kde",

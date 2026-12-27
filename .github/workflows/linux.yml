@@ -30,6 +30,12 @@ jobs:
               run: |
                   linux/build
                   linux/tests/plasma-session
+            - name: Check optional seccomp rules
+              run: |
+                  sudo apt-get install -y libseccomp-dev
+                  cmake -S linux -B target/seccomp -DAPP_SECCOMP=ON
+                  cmake --build target/seccomp --target security-test
+                  ctest --test-dir target/seccomp --output-on-failure -R '^permissions$'
             - name: Measure native C++ coverage
               run: linux/tests/coverage
             - name: Run clang-tidy and cppcheck on the Qt build
